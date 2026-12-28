@@ -72,9 +72,10 @@ class Voice(private val context: Context) {
             }
             out.play()
             // Satz für Satz: fängt früher an und lässt sich schneller abbrechen
-            for (sentence in text.split(Regex("(?<=[.!?])\\s+"))) {
+            for (sentence in text.split(Regex("(?<=[.!?:])\\s+"))) {
                 if (id != latest.get()) return@execute
                 write(out, tts.generate(sentence).samples, id)
+                if (sentence.endsWith(":")) write(out, FloatArray(tts.sampleRate() * 3 / 10), id) // kurze Pause
             }
             write(out, FloatArray(bufferFrames), id) // Stille, damit das Satzende ausgespielt wird
         }
