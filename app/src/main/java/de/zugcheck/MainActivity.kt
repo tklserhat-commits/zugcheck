@@ -174,10 +174,12 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
         val e = g.evals[ply]
         Column(Modifier.fillMaxSize().safeDrawingPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Inhalt scrollt, die Zugtasten bleiben immer unten sichtbar
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(12.dp).heightIn(min = 110.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Image(painterResource(R.drawable.coach_nico), "Coach Nico", Modifier.size(64.dp))
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
-                    Column(Modifier.padding(12.dp)) {
+                    Column(Modifier.heightIn(max = 170.dp).verticalScroll(remember(ply) { ScrollState(0) }).padding(12.dp)) {
                         Text("Coach Nico ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.color ?: Color(0xFF3D5A99))
                         Text(full)
                     }
@@ -194,7 +196,7 @@ class MainActivity : ComponentActivity() {
                         Modifier.clip(RoundedCornerShape(6.dp)).background(if (ply == i + 1) Color(0xFF3A4563) else Color.Transparent).clickable { ply = i + 1 }.padding(8.dp), color = g.tags[i].color)
                 }
             }
-            Spacer(Modifier.weight(1f))
+            }
             Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf<Pair<String, () -> Unit>>("⇅" to { flipped = !flipped }, "⏮" to { ply = 0 }, "◀" to { ply = max(0, ply - 1) },
                     "▶" to { ply = min(g.moves.size, ply + 1) }, "⏭" to { ply = g.moves.size }).forEach { (label, action) ->
