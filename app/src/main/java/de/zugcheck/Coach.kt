@@ -116,7 +116,7 @@ object Coach {
         kotlin.math.abs(file(it) - file(s)) <= 1 && if (side == Side.WHITE) rank(it) > rank(s) else rank(it) < rank(s)
     }
 
-    private fun strategy(before: Board, after: Board, move: Move, bad: Boolean): Note? {
+    private fun strategy(before: Board, after: Board, move: Move, bad: Boolean, ply: Int): Note? {
         val piece = before.getPiece(move.from)
         val side = piece.pieceSide
         if (bad) {
@@ -207,6 +207,6 @@ object Coach {
             if (ply < 12 && piece.pieceType == PieceType.PAWN && move.to.value().lowercase() in listOf("d4", "e4", "d5", "e5"))
                 return Note(cycle(before, history, ply, center))
         }
-        return strategy(before, after, move, bad) ?: Note(if (bad) "" else cycle(before, history, ply, remarks[piece.pieceType].orEmpty()))
+        return strategy(before, after, move, bad, ply) ?: Note(if (bad) "" else cycle(before, history, ply, remarks[piece.pieceType].orEmpty()))
     }
 }
