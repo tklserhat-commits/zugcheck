@@ -100,6 +100,7 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("")
     private var busy by mutableStateOf(false)
     private var muted by mutableStateOf(false)
+    private var rateOpponent by mutableStateOf(true)
     private var depth by mutableStateOf(14)
     private var online by mutableStateOf(listOf<Online>())
     private lateinit var voice: Voice
@@ -107,6 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         voice = Voice(applicationContext)
+        rateOpponent = getPreferences(MODE_PRIVATE).getBoolean("rateOpponent", true)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8FB4FF), background = Color(0xFF151A26), surface = Color(0xFF212838))) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -137,6 +139,7 @@ class MainActivity : ComponentActivity() {
             item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich").forEach { (d, n) -> FilterChip(depth == d, { depth = d }, { Text(n) }) }
             } }
+            item { FilterChip(rateOpponent, { rateOpponent = !rateOpponent; prefs.edit().putBoolean("rateOpponent", rateOpponent).apply() }, { Text(if (rateOpponent) "Gegnerzüge werden bewertet" else "Gegnerzüge werden nicht bewertet") }) }
             item { Button({ if (lichess) loadLichess(user.trim()) else load(user.trim().lowercase()) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Letzte Partien laden") } }
             if (status.isNotEmpty()) item { Text(status) }
             items(online) { o -> Card(onClick = { if (!busy) { review(o.pgn) } }, modifier = Modifier.fillMaxWidth()) { Text(o.label, Modifier.padding(16.dp)) } }
@@ -153,7 +156,9 @@ class MainActivity : ComponentActivity() {
         if (learning) { Learn(g, mistakes) { learning = false; ply = 0 }; return }
         BackHandler { voice.stop(); game = null; status = "" }
         val tag = g.tags.getOrNull(ply - 1)
-        val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
+        fun hidden(i: Int) = !rateOpponent && g.me != null && side(i) != g.me
+        val skip = tag != null && hidden(ply - 1)
+        val best = if (!skip && tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
         val opponent = g.me != null && tag != null && side(ply - 1) != g.me
         val color = when (g.me) { Side.WHITE -> "Du spielst Weiß. "; Side.BLACK -> "Du spielst Schwarz. "; else -> "" }
         val notes by produceState(emptyList<Note>(), g) {
@@ -173,7 +178,7 @@ class MainActivity : ComponentActivity() {
         val lesson = issues.groupingBy { it }.eachCount().maxByOrNull { it.value }
             ?.let { " Dein Lernthema: ${it.key.label}, ${it.value} mal. ${it.key.tip}" } ?: ""
         var askAi by remember { mutableStateOf(false) }
-        val text = if (tag == null) "Schauen wir uns deine Partie an. $color${g.accuracy}$lesson" else buildString {
+        val text = if (skip) "Dein Gegner spielt: ${plain(g.fens[ply - 1], g.moves[ply - 1])}." else if (tag == null) "Schauen wir uns deine Partie an. $color${g.accuracy}$lesson" else buildString {
             val lines = if (opponent) opponentLines(tag) else tag.lines
             // Reihum: erst wenn alle Sätze dran waren, kommt wieder der erste
             val used = (0 until ply - 1).count { g.tags[it] == tag && side(it) == side(ply - 1) }
@@ -182,7 +187,7 @@ class MainActivity : ComponentActivity() {
             val reply = g.evals[ply].best
             if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(if (opponent) " Du kannst jetzt spielen: ${plain(g.fens[ply], Move(reply, side(ply)))}." else " Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
         }
-        val full = if (tag == null) text else "$text ${notes.getOrNull(ply - 1)?.text.orEmpty()}"
+        val full = if (tag == null || skip) text else "$text ${notes.getOrNull(ply - 1)?.text.orEmpty()}"
         LaunchedEffect(ply, muted, notes.isEmpty()) { if (muted) voice.stop() else voice.speak(full) }
         val strip = rememberLazyListState()
         LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
@@ -194,13 +199,13 @@ class MainActivity : ComponentActivity() {
                 Image(painterResource(R.drawable.coach_nico), "Coach Nico", Modifier.size(64.dp))
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
                     Column(Modifier.heightIn(max = 170.dp).verticalScroll(remember(ply) { ScrollState(0) }).padding(12.dp)) {
-                        Text("Coach Nico ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.color ?: Color(0xFF3D5A99))
+                        Text("Coach Nico ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.takeUnless { skip }?.color ?: Color(0xFF3D5A99))
                         Text(full)
                     }
                 }
             }
             LinearProgressIndicator(progress = { (win(e.cp) / 100).toFloat() }, Modifier.fillMaxWidth().height(10.dp), color = Color.White, trackColor = Color.Black)
-            ChessBoard(g, tag, best)
+            ChessBoard(g, if (skip) null else tag, best)
             Text(e.mate?.let { "Matt in ${abs(it)}" } ?: "Bewertung %+.2f".format(e.cp / 100.0), Modifier.padding(horizontal = 12.dp))
             OutlinedButton({ askAi = true }, Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { Text("KI-Coach fragen") }
             OutlinedButton({ learning = true }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), enabled = mistakes.isNotEmpty()) {
@@ -209,8 +214,8 @@ class MainActivity : ComponentActivity() {
             if (askAi) ModalBottomSheet({ askAi = false }) { AiSheet(prompt(g)) }
             LazyRow(state = strip, contentPadding = PaddingValues(horizontal = 12.dp)) {
                 itemsIndexed(g.sans) { i, s ->
-                    Text("${if (i % 2 == 0) "${i / 2 + 1}. " else ""}$s ${g.tags[i].symbol}",
-                        Modifier.clip(RoundedCornerShape(6.dp)).background(if (ply == i + 1) Color(0xFF3A4563) else Color.Transparent).clickable { ply = i + 1 }.padding(8.dp), color = g.tags[i].color)
+                    Text("${if (i % 2 == 0) "${i / 2 + 1}. " else ""}$s ${if (hidden(i)) "" else g.tags[i].symbol}",
+                        Modifier.clip(RoundedCornerShape(6.dp)).background(if (ply == i + 1) Color(0xFF3A4563) else Color.Transparent).clickable { ply = i + 1 }.padding(8.dp), color = if (hidden(i)) MaterialTheme.colorScheme.onBackground else g.tags[i].color)
                 }
             }
             }
@@ -224,7 +229,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun prompt(g: Game): String {
-        val moves = g.sans.mapIndexed { i, m -> (if (i % 2 == 0) "${i / 2 + 1}. " else "") + m + g.tags[i].symbol.takeIf { g.tags[i] >= Tag.INACC }.orEmpty() }.joinToString(" ")
+        val moves = g.sans.mapIndexed { i, m -> (if (i % 2 == 0) "${i / 2 + 1}. " else "") + m + g.tags[i].symbol.takeIf { g.tags[i] >= Tag.INACC && (rateOpponent || g.me == null || side(i) == g.me) }.orEmpty() }.joinToString(" ")
         val color = when (g.me) { Side.WHITE -> "Ich habe Weiß gespielt."; Side.BLACK -> "Ich habe Schwarz gespielt."; else -> "" }
         val current = if (ply > 0) "\nErkläre besonders die Stellung nach Halbzug $ply (FEN: ${g.fens[ply]})." else ""
         return "Du bist mein Schachcoach. Antworte auf Deutsch und einfach. $color Erkläre meine wichtigsten Fehler, warum sie Fehler waren und was ich üben soll. " +
@@ -400,7 +405,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val sans = moves.indices.map { san(fens[it], moves[it]) }
                 fun avg(l: List<Double>) = if (l.isEmpty()) "–" else "${l.average().roundToInt()} Prozent"
-                val result = Game(moves, sans, fens, evals, tags, "Genauigkeit: Weiß ${avg(acc[0])}, Schwarz ${avg(acc[1])}.", me)
+                val result = Game(moves, sans, fens, evals, tags, if (rateOpponent || me == null) "Genauigkeit: Weiß ${avg(acc[0])}, Schwarz ${avg(acc[1])}." else "Deine Genauigkeit: ${avg(acc[if (me == Side.WHITE) 0 else 1])}.", me)
                 runOnUiThread { flipped = me == Side.BLACK; ply = 0; game = result; status = "" }
             } catch (e: Exception) { runOnUiThread { status = "Fehler: ${e.message}" } }
             finally { engine?.close(); runOnUiThread { busy = false } }
