@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -136,9 +137,9 @@ class MainActivity : ComponentActivity() {
             item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Figure.values().forEach { f ->
                     val on = figure == f
-                    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0xFF26304A) else panel)
+                    Column(Modifier.weight(1f).alpha(if (busy && !on) .5f else 1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0xFF26304A) else panel)
                         .border(2.dp, if (on) accent else Color.Transparent, RoundedCornerShape(18.dp))
-                        .clickable { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply(); if (!muted) voice.speak(f.greeting) }.padding(12.dp),
+                        .clickable(enabled = !busy) { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply(); if (!muted) voice.speak(f.greeting) }.padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
                         CoachFigure(f, Mood.NEUTRAL, 0, on && voice.speaking, Modifier.size(76.dp))
                         Text(f.label.removePrefix("Coach "), fontWeight = FontWeight.Bold)
