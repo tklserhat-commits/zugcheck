@@ -35,8 +35,30 @@ enum class Tag(val symbol: String, val color: Color, val lines: List<String>) {
     MIST("?", Color(0xFFE8731A), listOf("Das war ein Fehler: %s. Das hilft dem Gegner.", "Vorsicht, das war nicht gut: %s.")),
     BLUNDER("??", Color(0xFFD6333F), listOf("Autsch, ein grober Patzer: %s.", "Oh nein, das tut richtig weh: %s."))
 }
-data class Game(val moves: List<Move>, val sans: List<String>, val fens: List<String>, val evals: List<Eval>, val tags: List<Tag>, val accuracy: String)
-data class Online(val label: String, val pgn: String, val black: String)
+data class Game(val moves: List<Move>, val sans: List<String>, val fens: List<String>, val evals: List<Eval>, val tags: List<Tag>, val accuracy: String, val me: Side?)
+data class Online(val label: String, val pgn: String)
+
+// Eigene Farbe aus den PGN-Kopfzeilen, Groß-/Kleinschreibung egal
+fun mySide(pgn: String, user: String): Side? {
+    fun player(color: String) = Regex("\\[$color\\s+\"([^\"]*)\"\\]").find(pgn)?.groupValues?.get(1)?.trim()
+    val u = user.trim()
+    return when {
+        u.isEmpty() -> null
+        u.equals(player("White"), true) -> Side.WHITE
+        u.equals(player("Black"), true) -> Side.BLACK
+        else -> null
+    }
+}
+
+// Sätze für Züge des Gegners
+fun opponentLine(tag: Tag) = when (tag) {
+    Tag.BEST -> "Dein Gegner spielt den besten Zug: %s."
+    Tag.GREAT -> "Guter Zug vom Gegner: %s."
+    Tag.GOOD -> "Dein Gegner spielt solide: %s."
+    Tag.INACC -> "Dein Gegner ist etwas ungenau: %s."
+    Tag.MIST -> "Fehler vom Gegner: %s. Das ist deine Chance."
+    Tag.BLUNDER -> "Dein Gegner patzt grob: %s. Nutz das aus!"
+}
 
 fun win(cp: Int) = 100 / (1 + exp(-0.00368208 * cp.coerceIn(-1500, 1500)))
 fun side(ply: Int) = if (ply % 2 == 0) Side.WHITE else Side.BLACK
@@ -97,13 +119,13 @@ class MainActivity : ComponentActivity() {
         var pgn by remember { mutableStateOf("") }
         LazyColumn(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { Text("ZugCheck", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold) }
-            item { OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("chess.com Benutzername") }, singleLine = true) }
+            item { OutlinedTextField(user, { user = it; prefs.edit().putString("user", it).apply() }, Modifier.fillMaxWidth(), label = { Text("chess.com Benutzername") }, singleLine = true) }
             item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich").forEach { (d, n) -> FilterChip(depth == d, { depth = d }, { Text(n) }) }
             } }
             item { Button({ prefs.edit().putString("user", user).apply(); load(user.trim().lowercase()) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Letzte Partien laden") } }
             if (status.isNotEmpty()) item { Text(status) }
-            items(online) { o -> Card(onClick = { if (!busy) { flipped = o.black == user.trim().lowercase(); review(o.pgn) } }, modifier = Modifier.fillMaxWidth()) { Text(o.label, Modifier.padding(16.dp)) } }
+            items(online) { o -> Card(onClick = { if (!busy) { review(o.pgn) } }, modifier = Modifier.fillMaxWidth()) { Text(o.label, Modifier.padding(16.dp)) } }
             item { OutlinedTextField(pgn, { pgn = it }, Modifier.fillMaxWidth(), label = { Text("Oder PGN einfügen") }, maxLines = 4) }
             item { OutlinedButton({ review(pgn) }, Modifier.fillMaxWidth(), enabled = !busy && pgn.isNotBlank()) { Text("PGN analysieren") } }
         }
@@ -114,11 +136,13 @@ class MainActivity : ComponentActivity() {
         BackHandler { voice.stop(); game = null; status = "" }
         val tag = g.tags.getOrNull(ply - 1)
         val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
-        val text = if (tag == null) "Schauen wir uns deine Partie an. ${g.accuracy}" else buildString {
-            append(tag.lines[ply % tag.lines.size].format(plain(g.fens[ply - 1], g.moves[ply - 1])))
-            best?.let { append(" Besser wäre: ${plain(g.fens[ply - 1], it)}.") }
+        val opponent = g.me != null && tag != null && side(ply - 1) != g.me
+        val color = when (g.me) { Side.WHITE -> "Du spielst Weiß. "; Side.BLACK -> "Du spielst Schwarz. "; else -> "" }
+        val text = if (tag == null) "Schauen wir uns deine Partie an. $color${g.accuracy}" else buildString {
+            append((if (opponent) opponentLine(tag) else tag.lines[ply % tag.lines.size]).format(plain(g.fens[ply - 1], g.moves[ply - 1])))
+            best?.let { append(if (opponent) " Besser für ihn wäre: ${plain(g.fens[ply - 1], it)}." else " Besser wäre: ${plain(g.fens[ply - 1], it)}.") }
             val reply = g.evals[ply].best
-            if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(" Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
+            if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(if (opponent) " Du kannst jetzt spielen: ${plain(g.fens[ply], Move(reply, side(ply)))}." else " Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
         }
         LaunchedEffect(ply, muted) { if (muted) voice.stop() else voice.speak(text) }
         val strip = rememberLazyListState()
@@ -195,7 +219,7 @@ class MainActivity : ComponentActivity() {
                 val all = get(archives.getString(archives.length() - 1)).getJSONArray("games")
                 val list = (all.length() - 1 downTo 0).map { all.getJSONObject(it) }.filter { it.optString("rules") == "chess" && it.has("pgn") }.take(15).map {
                     val w = it.getJSONObject("white").getString("username"); val b = it.getJSONObject("black").getString("username")
-                    Online("$w – $b  (${it.getString("time_class")})", it.getString("pgn"), b.lowercase())
+                    Online("$w – $b  (${it.getString("time_class")})", it.getString("pgn"))
                 }
                 runOnUiThread { online = list; status = "" }
             } catch (e: Exception) { runOnUiThread { status = "Laden fehlgeschlagen: ${e.message}" } }
@@ -206,6 +230,7 @@ class MainActivity : ComponentActivity() {
         if (busy) return
         busy = true; status = "Analysiere …"; online = emptyList()
         val d = depth
+        val me = mySide(text, getPreferences(MODE_PRIVATE).getString("user", "") ?: "")
         thread {
             var engine: Engine? = null
             try {
@@ -231,8 +256,8 @@ class MainActivity : ComponentActivity() {
                 }
                 val sans = moves.indices.map { san(fens[it], moves[it]) }
                 fun avg(l: List<Double>) = if (l.isEmpty()) "–" else "${l.average().roundToInt()} Prozent"
-                val result = Game(moves, sans, fens, evals, tags, "Genauigkeit: Weiß ${avg(acc[0])}, Schwarz ${avg(acc[1])}.")
-                runOnUiThread { ply = 0; game = result; status = "" }
+                val result = Game(moves, sans, fens, evals, tags, "Genauigkeit: Weiß ${avg(acc[0])}, Schwarz ${avg(acc[1])}.", me)
+                runOnUiThread { flipped = me == Side.BLACK; ply = 0; game = result; status = "" }
             } catch (e: Exception) { runOnUiThread { status = "Fehler: ${e.message}" } }
             finally { engine?.close(); runOnUiThread { busy = false } }
         }
