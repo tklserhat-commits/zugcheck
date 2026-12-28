@@ -30,12 +30,12 @@ import kotlin.concurrent.thread
 import kotlin.math.*
 
 enum class Tag(val symbol: String, val color: Color, val lines: List<String>) {
-    BEST("★", Color(0xFF19A974), listOf("Stark! %s ist genau der richtige Zug.", "%s, besser geht es nicht.", "Volltreffer mit %s.")),
-    GREAT("✓", Color(0xFF4F9D69), listOf("%s ist ein sehr guter Zug.", "Schön gespielt, %s passt.")),
-    GOOD("•", Color(0xFF7B8AA8), listOf("%s ist solide.", "%s geht in Ordnung, da war aber etwas mehr drin.")),
-    INACC("?!", Color(0xFFD9A400), listOf("Hmm, %s ist etwas ungenau.", "%s verschenkt ein bisschen.")),
-    MIST("?", Color(0xFFE8731A), listOf("Das war ein Fehler. %s hilft dem Gegner.", "Vorsicht, %s war nicht gut.")),
-    BLUNDER("??", Color(0xFFD6333F), listOf("Autsch! %s ist ein grober Patzer.", "Oh nein, %s tut richtig weh."))
+    BEST("★", Color(0xFF19A974), listOf("Stark! Genau richtig: %s.", "Besser geht es nicht: %s.", "Volltreffer: %s.")),
+    GREAT("✓", Color(0xFF4F9D69), listOf("Sehr guter Zug: %s.", "Schön gespielt: %s.")),
+    GOOD("•", Color(0xFF7B8AA8), listOf("Solide: %s.", "Geht in Ordnung: %s. Da war aber etwas mehr drin.")),
+    INACC("?!", Color(0xFFD9A400), listOf("Hmm, etwas ungenau: %s.", "Das verschenkt ein bisschen: %s.")),
+    MIST("?", Color(0xFFE8731A), listOf("Das war ein Fehler: %s. Das hilft dem Gegner.", "Vorsicht, das war nicht gut: %s.")),
+    BLUNDER("??", Color(0xFFD6333F), listOf("Autsch, ein grober Patzer: %s.", "Oh nein, das tut richtig weh: %s."))
 }
 data class Game(val moves: List<Move>, val sans: List<String>, val fens: List<String>, val evals: List<Eval>, val tags: List<Tag>, val accuracy: String)
 data class Online(val label: String, val pgn: String, val black: String)
@@ -43,9 +43,28 @@ data class Online(val label: String, val pgn: String, val black: String)
 fun win(cp: Int) = 100 / (1 + exp(-0.00368208 * cp.coerceIn(-1500, 1500)))
 fun side(ply: Int) = if (ply % 2 == 0) Side.WHITE else Side.BLACK
 fun san(fen: String, move: Move): String = MoveList(fen).apply { add(move) }.toSanArray()[0]
-fun spoken(s: String) = s.replace("O-O-O", "lange Rochade").replace("O-O", "kurze Rochade")
-    .replace("N", "Springer ").replace("B", "Läufer ").replace("R", "Turm ").replace("Q", "Dame ").replace("K", "König ")
-    .replace("x", " schlägt ").replace("+", " Schach").replace("#", " matt").replace("=", " wird ")
+fun name(p: Piece) = when (p.pieceType) {
+    PieceType.KING -> "König"; PieceType.QUEEN -> "Dame"; PieceType.ROOK -> "Turm"
+    PieceType.BISHOP -> "Läufer"; PieceType.KNIGHT -> "Springer"; else -> "Bauer"
+}
+// Zug in normaler Sprache, z. B. "Springer nach f6" statt "Nf6"
+fun plain(fen: String, move: Move): String {
+    val board = Board().apply { loadFromFen(fen) }
+    val piece = board.getPiece(move.from)
+    val target = board.getPiece(move.to)
+    val from = move.from.value().lowercase(); val to = move.to.value().lowercase()
+    val pawn = piece.pieceType == PieceType.PAWN
+    var text = when {
+        piece.pieceType == PieceType.KING && abs(from[0] - to[0]) == 2 -> if (to[0] == 'g') "kurze Rochade" else "lange Rochade"
+        target != Piece.NONE -> "${name(piece)} schlägt ${name(target)} auf $to"
+        pawn && from[0] != to[0] -> "Bauer schlägt Bauer auf $to"
+        else -> "${name(piece)} nach $to"
+    }
+    if (move.promotion != Piece.NONE) text += " und wird ${name(move.promotion)}"
+    board.doMove(move)
+    if (board.isMated) text += ", Schachmatt" else if (board.isKingAttacked) text += ", Schach"
+    return text
+}
 
 class MainActivity : ComponentActivity() {
     private var game by mutableStateOf<Game?>(null)
@@ -97,18 +116,18 @@ class MainActivity : ComponentActivity() {
         val tag = g.tags.getOrNull(ply - 1)
         val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
         val text = if (tag == null) "Schauen wir uns deine Partie an. ${g.accuracy}" else buildString {
-            append(tag.lines[ply % tag.lines.size].format(g.sans[ply - 1]))
-            best?.let { append(" Stärker war ${san(g.fens[ply - 1], it)}.") }
+            append(tag.lines[ply % tag.lines.size].format(plain(g.fens[ply - 1], g.moves[ply - 1])))
+            best?.let { append(" Besser wäre: ${plain(g.fens[ply - 1], it)}.") }
             val reply = g.evals[ply].best
-            if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(" Jetzt droht ${san(g.fens[ply], Move(reply, side(ply)))}.")
+            if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(" Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
         }
-        LaunchedEffect(ply, muted) { if (muted) tts?.stop() else tts?.speak(spoken(text), TextToSpeech.QUEUE_FLUSH, null, "coach") }
+        LaunchedEffect(ply, muted) { if (muted) tts?.stop() else tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach") }
         val strip = rememberLazyListState()
         LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
         val e = g.evals[ply]
         Column(Modifier.fillMaxSize().safeDrawingPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(12.dp).heightIn(min = 110.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("🧑‍🏫", fontSize = 44.sp)
+                Image(painterResource(R.drawable.coach_theo), "Coach Theo", Modifier.size(64.dp))
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
                     Column(Modifier.padding(12.dp)) {
                         Text("Coach Theo ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.color ?: Color(0xFF3D5A99))
