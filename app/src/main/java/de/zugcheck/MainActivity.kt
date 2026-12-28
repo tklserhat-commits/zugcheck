@@ -2,7 +2,12 @@
 
 package de.zugcheck
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -138,13 +143,24 @@ class MainActivity : ComponentActivity() {
         val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
         val opponent = g.me != null && tag != null && side(ply - 1) != g.me
         val color = when (g.me) { Side.WHITE -> "Du spielst Weiß. "; Side.BLACK -> "Du spielst Schwarz. "; else -> "" }
-        val text = if (tag == null) "Schauen wir uns deine Partie an. $color${g.accuracy}" else buildString {
+        val notes = remember(g) {
+            g.moves.indices.map { i ->
+                fun legal(n: Int) = g.evals[n].best?.takeIf { it != "(none)" }?.let { Move(it, side(n)) }
+                Coach.explain(g.fens[i], g.moves[i], legal(i), legal(i + 1), g.tags[i] >= Tag.INACC, i, g.moves)
+            }
+        }
+        val issues = notes.withIndex().filter { g.me == null || side(it.index) == g.me }.mapNotNull { it.value.issue }
+        val lesson = issues.groupingBy { it }.eachCount().maxByOrNull { it.value }
+            ?.let { " Dein Lernthema: ${it.key.label}, ${it.value} mal. ${it.key.tip}" } ?: ""
+        var askAi by remember { mutableStateOf(false) }
+        val text = if (tag == null) "Schauen wir uns deine Partie an. $color${g.accuracy}$lesson" else buildString {
             append((if (opponent) opponentLine(tag) else tag.lines[ply % tag.lines.size]).format(plain(g.fens[ply - 1], g.moves[ply - 1])))
             best?.let { append(if (opponent) " Besser für ihn wäre: ${plain(g.fens[ply - 1], it)}." else " Besser wäre: ${plain(g.fens[ply - 1], it)}.") }
             val reply = g.evals[ply].best
             if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(if (opponent) " Du kannst jetzt spielen: ${plain(g.fens[ply], Move(reply, side(ply)))}." else " Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
         }
-        LaunchedEffect(ply, muted) { if (muted) voice.stop() else voice.speak(text) }
+        val full = if (tag == null) text else "$text ${notes[ply - 1].text}"
+        LaunchedEffect(ply, muted) { if (muted) voice.stop() else voice.speak(full) }
         val strip = rememberLazyListState()
         LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
         val e = g.evals[ply]
@@ -154,13 +170,15 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
                     Column(Modifier.padding(12.dp)) {
                         Text("Coach Nico ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.color ?: Color(0xFF3D5A99))
-                        Text(text)
+                        Text(full)
                     }
                 }
             }
             LinearProgressIndicator(progress = { (win(e.cp) / 100).toFloat() }, Modifier.fillMaxWidth().height(10.dp), color = Color.White, trackColor = Color.Black)
             ChessBoard(g, tag, best)
             Text(e.mate?.let { "Matt in ${abs(it)}" } ?: "Bewertung %+.2f".format(e.cp / 100.0), Modifier.padding(horizontal = 12.dp))
+            OutlinedButton({ askAi = true }, Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { Text("KI-Coach fragen") }
+            if (askAi) ModalBottomSheet({ askAi = false }) { AiSheet(prompt(g)) }
             LazyRow(state = strip, contentPadding = PaddingValues(horizontal = 12.dp)) {
                 itemsIndexed(g.sans) { i, s ->
                     Text("${if (i % 2 == 0) "${i / 2 + 1}. " else ""}$s ${g.tags[i].symbol}",
@@ -175,6 +193,38 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun prompt(g: Game): String {
+        val moves = g.sans.mapIndexed { i, m -> (if (i % 2 == 0) "${i / 2 + 1}. " else "") + m + g.tags[i].symbol.takeIf { g.tags[i] >= Tag.INACC }.orEmpty() }.joinToString(" ")
+        val color = when (g.me) { Side.WHITE -> "Ich habe Weiß gespielt."; Side.BLACK -> "Ich habe Schwarz gespielt."; else -> "" }
+        val current = if (ply > 0) "\nErkläre besonders die Stellung nach Halbzug $ply (FEN: ${g.fens[ply]})." else ""
+        return "Du bist mein Schachcoach. Antworte auf Deutsch und einfach. $color Erkläre meine wichtigsten Fehler, warum sie Fehler waren und was ich üben soll. " +
+            "Die Zeichen ?!, ? und ?? stammen von Stockfish.$current\n\nPartie: $moves"
+    }
+
+    @Composable
+    private fun AiSheet(text: String) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Der Text wird kopiert. Falls das Feld leer ist: lange drücken und einfügen.")
+            listOf(
+                Triple("Gemini", "com.google.android.apps.bard", "https://gemini.google.com/app"),
+                Triple("ChatGPT", "com.openai.chatgpt", "https://chatgpt.com/"),
+                Triple("Claude", "com.anthropic.claude", "https://claude.ai/new")
+            ).forEach { (label, pkg, url) ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button({ open(text, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg)) }, Modifier.weight(1f)) { Text("$label App") }
+                    OutlinedButton({ open(text, Intent(Intent.ACTION_VIEW, Uri.parse(url))) }, Modifier.weight(1f)) { Text("$label Web") }
+                }
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+
+    private fun open(text: String, intent: Intent) {
+        (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("ZugCheck", text))
+        voice.stop()
+        try { startActivity(intent) } catch (e: Exception) { Toast.makeText(this, "Nicht installiert. Text ist kopiert.", Toast.LENGTH_LONG).show() }
     }
 
     @Composable
