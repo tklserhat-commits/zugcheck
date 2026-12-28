@@ -130,28 +130,38 @@ class MainActivity : ComponentActivity() {
         val key = if (lichess) "lichessUser" else "user"
         var user by remember(lichess) { mutableStateOf(prefs.getString(key, "") ?: "") }
         var pgn by remember { mutableStateOf("") }
-        LazyColumn(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            item { Text("ZugCheck", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold) }
-            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(false to "chess.com", true to "Lichess").forEach { (l, n) ->
-                    FilterChip(lichess == l, { lichess = l; online = emptyList(); status = ""; prefs.edit().putBoolean("lichess", l).apply() }, { Text(n) }, enabled = !busy)
-                }
-            } }
-            item { OutlinedTextField(user, { user = it; prefs.edit().putString(key, it).apply() }, Modifier.fillMaxWidth(), label = { Text(if (lichess) "Lichess Benutzername" else "chess.com Benutzername") }, singleLine = true) }
-            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich").forEach { (d, n) -> FilterChip(depth == d, { depth = d }, { Text(n) }) }
-            } }
-            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyColumn(Modifier.safeDrawingPadding().padding(horizontal = 16.dp), contentPadding = PaddingValues(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { Header() }
+            item { SectionTitle("Dein Coach") }
+            item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Figure.values().forEach { f ->
-                    FilterChip(figure == f, { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply() }, { Text(f.label) })
+                    val on = figure == f
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0xFF26304A) else panel)
+                        .border(2.dp, if (on) accent else Color.Transparent, RoundedCornerShape(18.dp))
+                        .clickable { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply() }.padding(12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        CoachFigure(f, Mood.NEUTRAL, 0, false, Modifier.size(76.dp))
+                        Text(f.label.removePrefix("Coach "), fontWeight = FontWeight.Bold)
+                    }
                 }
             } }
-            item { FilterChip(rateOpponent, { rateOpponent = !rateOpponent; prefs.edit().putBoolean("rateOpponent", rateOpponent).apply() }, { Text(if (rateOpponent) "Gegnerzüge werden bewertet" else "Gegnerzüge werden nicht bewertet") }) }
-            item { Button({ if (lichess) loadLichess(user.trim()) else load(user.trim().lowercase()) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Letzte Partien laden") } }
+            item { Segmented(listOf(false to "chess.com", true to "Lichess"), lichess, !busy) { lichess = it; online = emptyList(); status = ""; prefs.edit().putBoolean("lichess", it).apply() } }
+            item { OutlinedTextField(user, { user = it; prefs.edit().putString(key, it).apply() }, Modifier.fillMaxWidth(), label = { Text(if (lichess) "Lichess Benutzername" else "chess.com Benutzername") }, singleLine = true, shape = RoundedCornerShape(14.dp)) }
+            item { SectionTitle("Analyse") }
+            item { Segmented(listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich"), depth) { depth = it } }
+            item { Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Gegnerzüge bewerten", Modifier.weight(1f))
+                Switch(rateOpponent, { rateOpponent = it; prefs.edit().putBoolean("rateOpponent", it).apply() })
+            } }
+            item { Button({ if (lichess) loadLichess(user.trim()) else load(user.trim().lowercase()) }, Modifier.fillMaxWidth().height(58.dp), enabled = !busy, shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF19A974), contentColor = Color.White)) { Text("Letzte Partien laden", fontSize = 18.sp, fontWeight = FontWeight.Bold) } }
             if (status.isNotEmpty()) item { Text(status) }
-            items(online) { o -> Card(onClick = { if (!busy) { review(o.pgn) } }, modifier = Modifier.fillMaxWidth()) { Text(o.label, Modifier.padding(16.dp)) } }
-            item { OutlinedTextField(pgn, { pgn = it }, Modifier.fillMaxWidth(), label = { Text("Oder PGN einfügen") }, maxLines = 4) }
-            item { OutlinedButton({ review(pgn) }, Modifier.fillMaxWidth(), enabled = !busy && pgn.isNotBlank()) { Text("PGN analysieren") } }
+            item { SectionTitle("Partien") }
+            item { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(pgn, { pgn = it }, Modifier.fillMaxWidth(), label = { Text("Eigene Partie: PGN einfügen") }, maxLines = 4)
+                OutlinedButton({ review(pgn) }, Modifier.fillMaxWidth(), enabled = !busy && pgn.isNotBlank()) { Text("PGN analysieren") }
+            } }
+            items(online) { o -> GameCard(o, user) { if (!busy) review(o.pgn) } }
         }
     }
 
