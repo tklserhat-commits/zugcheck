@@ -4,6 +4,13 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.os.Bundle
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.view.View
 import android.widget.*
 import com.github.bhlangonijr.chesslib.*
 import com.github.bhlangonijr.chesslib.move.Move
@@ -25,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var moveText: TextView
     private lateinit var user: EditText
     private lateinit var pgn: EditText
+    private lateinit var depthChoice: Spinner
     private var moves = listOf<Move>(); private var sans = listOf<String>()
     private var fens = listOf(Board().fen); private var evals = listOf<Eval>(); private var tags = listOf<Tag>()
     private var ply = 0; private var busy = false; private var summary = ""
@@ -42,13 +50,18 @@ class MainActivity : Activity() {
         button("Letzte Partien laden", root) { prefs.edit().putString("user", user.text.toString()).apply(); loadGames() }
         pgn = EditText(this).apply { hint = "… oder PGN einfügen"; maxLines = 3 }
         root.addView(pgn)
+        depthChoice = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Schnell (Tiefe 10)", "Normal (Tiefe 14)", "Gründlich (Tiefe 18)"))
+            setSelection(1)
+        }
+        root.addView(depthChoice)
         button("Partie analysieren", root) { review(pgn.text.toString()) }
         boardView = BoardView(this); root.addView(boardView)
         info = TextView(this).apply { textSize = 16f; setPadding(8, 16, 8, 16) }; root.addView(info)
         val nav = LinearLayout(this); root.addView(nav)
         button("⏮", nav) { go(0) }; button("◀", nav) { go(ply - 1) }; button("▶", nav) { go(ply + 1) }
         button("⏭", nav) { go(moves.size) }; button("⇅", nav) { boardView.flipped = !boardView.flipped; boardView.invalidate() }
-        moveText = TextView(this).apply { textSize = 15f }; root.addView(moveText)
+        moveText = TextView(this).apply { textSize = 17f; movementMethod = LinkMovementMethod.getInstance() }; root.addView(moveText)
         setContentView(ScrollView(this).apply { addView(root) })
         go(0)
     }
@@ -81,6 +94,7 @@ class MainActivity : Activity() {
     private fun review(text: String) {
         if (busy) return
         busy = true; info.text = "Analysiere …"
+        val depth = listOf(10, 14, 18)[depthChoice.selectedItemPosition]
         thread {
             var engine: Engine? = null
             try {
@@ -99,7 +113,7 @@ class MainActivity : Activity() {
                     when {
                         b.isMated -> Eval(-10000 * sign)
                         b.isStaleMate -> Eval(0)
-                        else -> engine.analyse(fen, 14, sign)
+                        else -> engine.analyse(fen, depth, sign)
                     }
                 }
                 val accuracy = listOf(mutableListOf<Double>(), mutableListOf())
@@ -133,8 +147,21 @@ class MainActivity : Activity() {
         info.text = if (tag == null) summary.ifEmpty { "Lade eine Partie, dann geht’s los." } else {
             val e = evals[ply]
             val score = e.mate?.let { "Matt in ${abs(it)}" } ?: if (abs(e.cp) >= 10000) "Matt" else "%.2f".format(e.cp / 100.0)
-            "${sans[ply - 1]}: ${tag.text} ($score)." + (best?.let { " Stärker war ${toSan(fens[ply - 1], it)}." } ?: "")
+            "${sans[ply - 1]}: ${tag.text} ($score)." + (best?.let { " Stärker war ${toSan(fens[ply - 1], it)}." } ?: "") +
+                (e.best?.takeIf { tag == Tag.BLUNDER && it != "(none)" }?.let { " Jetzt droht ${toSan(fens[ply], Move(it, if (ply % 2 == 0) Side.WHITE else Side.BLACK))}." } ?: "")
         }
-        moveText.text = sans.indices.joinToString(" ") { (if (it % 2 == 0) "${it / 2 + 1}. " else "") + sans[it] + " " + tags[it].symbol }
+        val text = SpannableStringBuilder()
+        sans.forEachIndexed { i, san ->
+            if (i % 2 == 0) text.append("${i / 2 + 1}. ")
+            val start = text.length
+            text.append("$san ${tags[i].symbol}")
+            text.setSpan(object : ClickableSpan() {
+                override fun onClick(widget: View) { if (!busy) go(i + 1) }
+                override fun updateDrawState(ds: TextPaint) { ds.color = tags[i].color }
+            }, start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (i + 1 == ply) text.setSpan(BackgroundColorSpan(0x55888888), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            text.append("   ")
+        }
+        moveText.text = text
     }
 }
