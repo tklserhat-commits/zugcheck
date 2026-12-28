@@ -122,15 +122,22 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Home() {
         val prefs = remember { getPreferences(MODE_PRIVATE) }
-        var user by remember { mutableStateOf(prefs.getString("user", "") ?: "") }
+        var lichess by remember { mutableStateOf(prefs.getBoolean("lichess", false)) }
+        val key = if (lichess) "lichessUser" else "user"
+        var user by remember(lichess) { mutableStateOf(prefs.getString(key, "") ?: "") }
         var pgn by remember { mutableStateOf("") }
         LazyColumn(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             item { Text("ZugCheck", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold) }
-            item { OutlinedTextField(user, { user = it; prefs.edit().putString("user", it).apply() }, Modifier.fillMaxWidth(), label = { Text("chess.com Benutzername") }, singleLine = true) }
+            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(false to "chess.com", true to "Lichess").forEach { (l, n) ->
+                    FilterChip(lichess == l, { lichess = l; online = emptyList(); status = ""; prefs.edit().putBoolean("lichess", l).apply() }, { Text(n) }, enabled = !busy)
+                }
+            } }
+            item { OutlinedTextField(user, { user = it; prefs.edit().putString(key, it).apply() }, Modifier.fillMaxWidth(), label = { Text(if (lichess) "Lichess Benutzername" else "chess.com Benutzername") }, singleLine = true) }
             item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich").forEach { (d, n) -> FilterChip(depth == d, { depth = d }, { Text(n) }) }
             } }
-            item { Button({ prefs.edit().putString("user", user).apply(); load(user.trim().lowercase()) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Letzte Partien laden") } }
+            item { Button({ if (lichess) loadLichess(user.trim()) else load(user.trim().lowercase()) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Letzte Partien laden") } }
             if (status.isNotEmpty()) item { Text(status) }
             items(online) { o -> Card(onClick = { if (!busy) { review(o.pgn) } }, modifier = Modifier.fillMaxWidth()) { Text(o.label, Modifier.padding(16.dp)) } }
             item { OutlinedTextField(pgn, { pgn = it }, Modifier.fillMaxWidth(), label = { Text("Oder PGN einfügen") }, maxLines = 4) }
@@ -287,11 +294,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun loadLichess(name: String) {
+        if (name.isEmpty()) return
+        status = "Lade …"
+        thread {
+            try {
+                val url = "https://lichess.org/api/games/user/${Uri.encode(name)}?max=15&pgnInJson=true"
+                val lines = URL(url).openConnection().apply {
+                    setRequestProperty("User-Agent", "ZugCheck")
+                    setRequestProperty("Accept", "application/x-ndjson")
+                }.getInputStream().bufferedReader().readLines()
+                val list = lines.filter { it.isNotBlank() }.map { JSONObject(it) }
+                    .filter { it.optString("variant") == "standard" && it.has("pgn") }
+                    .map {
+                        fun player(c: String) = it.getJSONObject("players").getJSONObject(c).optJSONObject("user")?.optString("name") ?: "Computer/Anonym"
+                        Online("${player("white")} – ${player("black")}  (${it.optString("speed")})", it.getString("pgn"))
+                    }
+                runOnUiThread { online = list; status = if (list.isEmpty()) "Keine Partien gefunden" else "" }
+            } catch (e: Exception) { runOnUiThread { status = "Laden fehlgeschlagen: ${e.message}" } }
+        }
+    }
+
     private fun review(text: String) {
         if (busy) return
         busy = true; status = "Analysiere …"; online = emptyList()
         val d = depth
-        val me = mySide(text, getPreferences(MODE_PRIVATE).getString("user", "") ?: "")
+        val me = listOf("user", "lichessUser").firstNotNullOfOrNull { mySide(text, getPreferences(MODE_PRIVATE).getString(it, "") ?: "") }
         thread {
             var engine: Engine? = null
             try {
