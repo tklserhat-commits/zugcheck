@@ -30,6 +30,8 @@ import com.github.bhlangonijr.chesslib.move.MoveList
 import org.json.JSONObject
 import java.net.URL
 import kotlin.concurrent.thread
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.*
 
 enum class Tag(val symbol: String, val color: Color, val lines: List<String>) {
@@ -143,11 +145,18 @@ class MainActivity : ComponentActivity() {
         val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
         val opponent = g.me != null && tag != null && side(ply - 1) != g.me
         val color = when (g.me) { Side.WHITE -> "Du spielst Weiß. "; Side.BLACK -> "Du spielst Schwarz. "; else -> "" }
-        val notes = remember(g) {
-            g.moves.indices.map { i ->
+        val notes by produceState(emptyList<Note>(), g) {
+            value = withContext(Dispatchers.Default) { g.moves.indices.map { i ->
                 fun legal(n: Int) = g.evals[n].best?.takeIf { it != "(none)" }?.let { Move(it, side(n)) }
                 Coach.explain(g.fens[i], g.moves[i], legal(i), legal(i + 1), g.tags[i] >= Tag.INACC, i, g.moves)
-            }
+                // Längeres Matt laut Stockfish
+                .let { note ->
+                    val sign = if (i % 2 == 0) 1 else -1
+                    val had = g.evals[i].mate?.takeIf { g.evals[i].cp * sign > 0 }
+                    val has = g.evals[i + 1].cp * sign >= 9000 || (g.evals[i + 1].mate != null && g.evals[i + 1].cp * sign > 0)
+                    if (had != null && !has) Note("Du hättest hier in ${abs(had)} Zügen matt setzen können.".takeIf { g.me == null || side(i) == g.me } ?: "Der Gegner hat ein Matt in ${abs(had)} verpasst.", Issue.MATE_MISSED) else note
+                }
+            } }
         }
         val issues = notes.withIndex().filter { g.me == null || side(it.index) == g.me }.mapNotNull { it.value.issue }
         val lesson = issues.groupingBy { it }.eachCount().maxByOrNull { it.value }
@@ -159,8 +168,8 @@ class MainActivity : ComponentActivity() {
             val reply = g.evals[ply].best
             if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(if (opponent) " Du kannst jetzt spielen: ${plain(g.fens[ply], Move(reply, side(ply)))}." else " Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
         }
-        val full = if (tag == null) text else "$text ${notes[ply - 1].text}"
-        LaunchedEffect(ply, muted) { if (muted) voice.stop() else voice.speak(full) }
+        val full = if (tag == null) text else "$text ${notes.getOrNull(ply - 1)?.text.orEmpty()}"
+        LaunchedEffect(ply, muted, notes.isEmpty()) { if (muted) voice.stop() else voice.speak(full) }
         val strip = rememberLazyListState()
         LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
         val e = g.evals[ply]

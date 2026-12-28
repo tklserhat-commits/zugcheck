@@ -9,6 +9,9 @@ enum class Issue(val label: String, val tip: String) {
     HANGING("Figuren stehen lassen", "Frag dich vor jedem Zug: Ist danach alles gedeckt?"),
     FORK("Gabel zugelassen", "Achte auf Felder, von denen der Gegner zwei Figuren angreift."),
     MISSED("Geschenke übersehen", "Schau nach ungedeckten Figuren beim Gegner."),
+    PIN("Fesselungen zugelassen", "Stell Figuren nicht in eine Linie vor König oder Dame."),
+    COMBO("Kombinationen übersehen", "Rechne alle Schachs und Schläge zwei Züge weiter."),
+    STRUCTURE("Schwache Bauern", "Zieh Bauern bedacht, sie können nicht zurück."),
     OPENING("Eröffnungsfehler", "Erst Springer und Läufer entwickeln, dann rochieren.")
 }
 data class Note(val text: String, val issue: Issue? = null)
@@ -41,6 +44,96 @@ object Coach {
     private fun safeFork(b: Board, from: Square): List<Square> =
         if (b.legalMoves().any { it.to == from }) emptyList() else targets(b, from).takeIf { it.size >= 2 }.orEmpty()
 
+    private fun file(s: Square) = s.ordinal % 8
+    private fun rank(s: Square) = s.ordinal / 8
+
+    // Eigene Figuren, die vor König oder wertvollerer Figur gefesselt sind
+    private fun pins(b: Board, side: Side): List<Pair<Square, Square>> {
+        val found = mutableListOf<Pair<Square, Square>>()
+        for (from in squares) {
+            val p = b.getPiece(from)
+            if (p == Piece.NONE || p.pieceSide == side) continue
+            val straight = p.pieceType == PieceType.ROOK || p.pieceType == PieceType.QUEEN
+            val diagonal = p.pieceType == PieceType.BISHOP || p.pieceType == PieceType.QUEEN
+            for ((df, dr) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 1 to 1, 1 to -1, -1 to 1, -1 to -1)) {
+                if (if (df == 0 || dr == 0) !straight else !diagonal) continue
+                var f = file(from) + df; var r = rank(from) + dr
+                var first: Square? = null
+                while (f in 0..7 && r in 0..7) {
+                    val sq = squares[r * 8 + f]
+                    val t = b.getPiece(sq)
+                    if (t != Piece.NONE) {
+                        if (t.pieceSide != side) break
+                        val front = first
+                        if (front == null) first = sq
+                        else {
+                            if (value(t) > value(b.getPiece(front)) && value(t) > value(p)) found.add(front to sq)
+                            break
+                        }
+                    }
+                    f += df; r += dr
+                }
+            }
+        }
+        return found
+    }
+
+    // Kurze Materialsuche (Schläge und Schachs), um Kombinationen zu finden
+    private fun search(b: Board, depth: Int, alpha: Int, beta: Int): Int {
+        val moves = b.legalMoves()
+        if (moves.isEmpty()) return if (b.isKingAttacked) -1000 else 0
+        val us = b.sideToMove
+        var a = alpha
+        val material = squares.sumOf { val p = b.getPiece(it); if (p == Piece.NONE || p.pieceType == PieceType.KING) 0 else if (p.pieceSide == us) value(p) else -value(p) }
+        if (depth == 0) return material
+        val check = b.isKingAttacked
+        if (!check) { if (material >= beta) return material; a = maxOf(a, material) }
+        for (m in moves.filter { check || b.getPiece(it.to) != Piece.NONE }.sortedByDescending { b.getPiece(it.to).let { p -> if (p == Piece.NONE) 0 else value(p) } }) {
+            b.doMove(m)
+            val score = -search(b, depth - 1, -beta, -a)
+            b.undoMove()
+            if (score >= beta) return score
+            a = maxOf(a, score)
+        }
+        return a
+    }
+    // Materialgewinn, den der Zug für den Ziehenden erzwingt
+    private fun gain(fen: String, move: Move): Int {
+        val b = load(fen)
+        val us = b.sideToMove
+        val start = squares.sumOf { val p = b.getPiece(it); if (p == Piece.NONE || p.pieceType == PieceType.KING) 0 else if (p.pieceSide == us) value(p) else -value(p) }
+        b.doMove(move)
+        return -search(b, 5, -2000, 2000) - start
+    }
+
+    private fun pawns(b: Board, side: Side) = squares.filter { val p = b.getPiece(it); p != Piece.NONE && p.pieceType == PieceType.PAWN && p.pieceSide == side }
+    private fun doubled(b: Board, side: Side) = pawns(b, side).groupBy { file(it) }.values.sumOf { it.size - 1 }
+    private fun isolated(b: Board, side: Side): Int {
+        val files = pawns(b, side).map { file(it) }
+        return files.count { it - 1 !in files && it + 1 !in files }
+    }
+    private fun passed(b: Board, s: Square, side: Side) = pawns(b, side.flip()).none {
+        kotlin.math.abs(file(it) - file(s)) <= 1 && if (side == Side.WHITE) rank(it) > rank(s) else rank(it) < rank(s)
+    }
+
+    private fun strategy(before: Board, after: Board, move: Move, bad: Boolean): Note? {
+        val piece = before.getPiece(move.from)
+        val side = piece.pieceSide
+        if (bad) {
+            if (doubled(after, side) > doubled(before, side)) return Note("Dadurch entsteht ein Doppelbauer.", Issue.STRUCTURE)
+            if (isolated(after, side) > isolated(before, side)) return Note("Danach steht ein Bauer isoliert, ohne Nachbarn, die ihn decken.", Issue.STRUCTURE)
+            val home = if (side == Side.WHITE) 1 else 6
+            val king = squares.firstOrNull { after.getPiece(it).let { p -> p != Piece.NONE && p.pieceType == PieceType.KING && p.pieceSide == side } }
+            if (piece.pieceType == PieceType.PAWN && king != null && rank(move.from) == home && kotlin.math.abs(file(king) - file(move.from)) <= 1 && file(king) !in 3..4)
+                return Note("Das lockert den Bauernschutz vor dem König.", Issue.STRUCTURE)
+        } else {
+            if (piece.pieceType == PieceType.PAWN && passed(after, move.to, side)) return Note("Das ist ein Freibauer, kein gegnerischer Bauer hält ihn auf.")
+            if (piece.pieceType == PieceType.ROOK && squares.none { file(it) == file(move.to) && after.getPiece(it).let { p -> p != Piece.NONE && p.pieceType == PieceType.PAWN } })
+                return Note("Der Turm steht jetzt auf einer offenen Linie.")
+        }
+        return null
+    }
+
     fun explain(fen: String, move: Move, best: Move?, reply: Move?, bad: Boolean, ply: Int, history: List<Move>): Note {
         val before = load(fen)
         val after = load(fen).apply { doMove(move) }
@@ -61,6 +154,12 @@ object Coach {
             val lost = loose(after)
             if (lost != null && value(after.getPiece(lost)) > (if (captured == Piece.NONE) 0 else value(captured)))
                 return Note("Jetzt hängt etwas: ${at(after, lost)}.", Issue.HANGING)
+            val newPin = pins(after, piece.pieceSide).firstOrNull { it !in pins(before, piece.pieceSide) }
+            if (newPin != null) return Note("Es entsteht eine Fesselung: ${at(after, newPin.first)} kann schlecht weg, dahinter steht ${at(after, newPin.second)}.", Issue.PIN)
+            if (best != null && gain(fen, best) >= 2)
+                return Note("Mit dem besseren Zug ließ sich durch eine Kombination Material gewinnen.", Issue.COMBO)
+            if (reply != null && gain(after.fen, reply) >= 2)
+                return Note("Der Gegner kann jetzt mit einer Kombination Material gewinnen.", Issue.COMBO)
             if (reply != null) {
                 val next = load(after.fen).apply { doMove(reply) }
                 val fork = safeFork(next, reply.to)
@@ -82,6 +181,6 @@ object Coach {
             if (ply < 12 && piece.pieceType == PieceType.PAWN && move.to.value().lowercase() in listOf("d4", "e4", "d5", "e5"))
                 return Note("Das besetzt das Zentrum.")
         }
-        return Note("")
+        return strategy(before, after, move, bad) ?: Note("")
     }
 }
