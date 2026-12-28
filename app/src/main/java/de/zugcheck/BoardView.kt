@@ -3,6 +3,7 @@ package de.zugcheck
 import android.content.Context
 import android.graphics.*
 import android.view.View
+import androidx.compose.ui.graphics.toArgb
 import com.github.bhlangonijr.chesslib.*
 import com.github.bhlangonijr.chesslib.move.Move
 
@@ -52,7 +53,7 @@ class BoardView(context: Context) : View(context) {
         val t = tag; val m = last
         if (t != null && m != null) {
             val i = m.to.ordinal; val px = x(i) + s * 0.8f; val py = y(i) + s * 0.2f
-            fill(t.color); c.drawCircle(px, py, s * 0.2f, paint)
+            fill(t.color.toArgb()); c.drawCircle(px, py, s * 0.2f, paint)
             paint.textSize = s * 0.24f; fill(Color.WHITE); c.drawText(t.symbol, px, py + s * 0.08f, paint)
         }
     }
