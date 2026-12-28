@@ -18,7 +18,11 @@ import kotlin.math.*
 enum class Figure(val label: String, val bgTop: Long, val bgBottom: Long, val shirtTop: Long, val shirtBottom: Long,
                   val seam: Long, val badge: Long, val skin: Long, val shade: Long, val nose: Long, val brows: Long) {
     NICO("Coach Nico", 0xFF5B8DEF, 0xFF27346B, 0xFF1FBF8A, 0xFF0E7D5A, 0xFF0A6346, 0xFF27346B, 0xFFF8C9A2, 0xFFE8AE85, 0xFFC98A63, 0xFF3B2418),
-    WALTER("Opa Walter", 0xFF3FA7A0, 0xFF14484C, 0xFF8C3B4A, 0xFF5E2230, 0xFF451722, 0xFF14484C, 0xFFF3C3A0, 0xFFDFA27D, 0xFFBD7D5C, 0xFF8D929C)
+    WALTER("Opa Walter", 0xFF3FA7A0, 0xFF14484C, 0xFF8C3B4A, 0xFF5E2230, 0xFF451722, 0xFF14484C, 0xFFF3C3A0, 0xFFDFA27D, 0xFFBD7D5C, 0xFF8D929C);
+
+    /** Das sagt der Coach, wenn man ihn auswählt. */
+    val greeting get() = if (this == NICO) "Hallo, ich bin Nico! Schauen wir uns deine Partien an."
+        else "Grüß dich, ich bin Opa Walter. Setz dich, wir schauen uns das in Ruhe an."
 }
 
 enum class Mood { NEUTRAL, HAPPY, SHOCKED, THINKING }

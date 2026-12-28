@@ -138,9 +138,9 @@ class MainActivity : ComponentActivity() {
                     val on = figure == f
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) Color(0xFF26304A) else panel)
                         .border(2.dp, if (on) accent else Color.Transparent, RoundedCornerShape(18.dp))
-                        .clickable { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply() }.padding(12.dp),
+                        .clickable { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply(); if (!muted) voice.speak(f.greeting) }.padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        CoachFigure(f, Mood.NEUTRAL, 0, false, Modifier.size(76.dp))
+                        CoachFigure(f, Mood.NEUTRAL, 0, on && voice.speaking, Modifier.size(76.dp))
                         Text(f.label.removePrefix("Coach "), fontWeight = FontWeight.Bold)
                     }
                 }
@@ -148,10 +148,10 @@ class MainActivity : ComponentActivity() {
             item { Segmented(listOf(false to "chess.com", true to "Lichess"), lichess, !busy) { lichess = it; online = emptyList(); status = ""; prefs.edit().putBoolean("lichess", it).apply() } }
             item { OutlinedTextField(user, { user = it; prefs.edit().putString(key, it).apply() }, Modifier.fillMaxWidth(), label = { Text(if (lichess) "Lichess Benutzername" else "chess.com Benutzername") }, singleLine = true, shape = RoundedCornerShape(14.dp)) }
             item { SectionTitle("Analyse") }
-            item { Segmented(listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich"), depth) { depth = it } }
+            item { Segmented(listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich"), depth, !busy) { depth = it } }
             item { Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Gegnerzüge bewerten", Modifier.weight(1f))
-                Switch(rateOpponent, { rateOpponent = it; prefs.edit().putBoolean("rateOpponent", it).apply() })
+                Switch(rateOpponent, { rateOpponent = it; prefs.edit().putBoolean("rateOpponent", it).apply() }, enabled = !busy)
             } }
             item { Button({ if (lichess) loadLichess(user.trim()) else load(user.trim().lowercase()) }, Modifier.fillMaxWidth().height(58.dp), enabled = !busy, shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF19A974), contentColor = Color.White)) { Text("Letzte Partien laden", fontSize = 18.sp, fontWeight = FontWeight.Bold) } }

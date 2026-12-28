@@ -6,6 +6,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.*
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -42,7 +43,7 @@ fun SectionTitle(text: String) = Text(text, color = subtle, fontSize = 14.sp, fo
 /** Umschalter, bei dem genau ein Feld gewählt ist. */
 @Composable
 fun <T> Segmented(options: List<Pair<T, String>>, selected: T, enabled: Boolean = true, select: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(panel).padding(4.dp)) {
+    Row(Modifier.fillMaxWidth().alpha(if (enabled) 1f else .5f).clip(RoundedCornerShape(22.dp)).background(panel).padding(4.dp)) {
         options.forEach { (value, name) ->
             val on = value == selected
             Box(Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (on) accent else Color.Transparent)
