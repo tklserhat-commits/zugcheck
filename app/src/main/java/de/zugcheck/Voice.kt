@@ -4,7 +4,9 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
+import androidx.compose.runtime.*
 import com.k2fsa.sherpa.onnx.*
 import java.io.File
 import java.util.Locale
@@ -13,6 +15,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Nicos Stimme: Piper (Thorsten), offline. Falls Piper nicht lädt, spricht die Handy-Stimme. */
 class Voice(private val context: Context) {
+    /** Wahr, solange Nico spricht: dann bewegt sich sein Mund. */
+    var speaking by mutableStateOf(false)
+        private set
+
     private val worker = Executors.newSingleThreadExecutor()
     private val latest = AtomicInteger()
     private var piper: OfflineTts? = null
@@ -45,7 +51,18 @@ class Voice(private val context: Context) {
             piper = tts
         } catch (e: Throwable) {
             android.util.Log.e("ZugCheck", "Piper nicht verfügbar", e)
-            fallback = TextToSpeech(context) { if (it == TextToSpeech.SUCCESS) fallback?.language = Locale.GERMANY }
+            fallback = TextToSpeech(context) {
+                if (it == TextToSpeech.SUCCESS) {
+                    fallback?.language = Locale.GERMANY
+                    fallback?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) { speaking = true }
+                        override fun onDone(id: String?) { speaking = false }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(id: String?) { speaking = false }
+                        override fun onStop(id: String?, interrupted: Boolean) { speaking = false }
+                    })
+                }
+            }
         }
     }
 
@@ -71,13 +88,19 @@ class Voice(private val context: Context) {
                 return@execute
             }
             out.play()
-            // Satz für Satz: fängt früher an und lässt sich schneller abbrechen
-            for (sentence in text.split(Regex("(?<=[.!?:])\\s+"))) {
-                if (id != latest.get()) return@execute
-                write(out, tts.generate(sentence).samples, id)
-                if (sentence.endsWith(":")) write(out, FloatArray(tts.sampleRate() * 3 / 10), id) // kurze Pause
+            try {
+                // Satz für Satz: fängt früher an und lässt sich schneller abbrechen
+                for (sentence in text.split(Regex("(?<=[.!?:])\\s+"))) {
+                    if (id != latest.get()) return@execute
+                    val samples = tts.generate(sentence).samples
+                    speaking = id == latest.get()
+                    write(out, samples, id)
+                    if (sentence.endsWith(":")) write(out, FloatArray(tts.sampleRate() * 3 / 10), id) // kurze Pause
+                }
+                write(out, FloatArray(bufferFrames), id) // Stille, damit das Satzende ausgespielt wird
+            } finally {
+                speaking = false
             }
-            write(out, FloatArray(bufferFrames), id) // Stille, damit das Satzende ausgespielt wird
         }
     }
 
@@ -98,6 +121,7 @@ class Voice(private val context: Context) {
 
     fun stop() {
         latest.incrementAndGet()
+        speaking = false
         worker.execute { silence() }
     }
 

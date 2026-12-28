@@ -196,7 +196,12 @@ class MainActivity : ComponentActivity() {
             // Inhalt scrollt, die Zugtasten bleiben immer unten sichtbar
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(12.dp).heightIn(min = 110.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Image(painterResource(R.drawable.coach_nico), "Coach Nico", Modifier.size(64.dp))
+                val mood = when {
+                    skip || tag == null -> Mood.NEUTRAL
+                    opponent -> when (tag) { Tag.MIST, Tag.BLUNDER -> Mood.HAPPY; Tag.BEST -> Mood.THINKING; else -> Mood.NEUTRAL }
+                    else -> when (tag) { Tag.BEST, Tag.GREAT -> Mood.HAPPY; Tag.INACC -> Mood.THINKING; Tag.MIST, Tag.BLUNDER -> Mood.SHOCKED; else -> Mood.NEUTRAL }
+                }
+                Nico(mood, ply, voice.speaking, Modifier.size(88.dp))
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
                     Column(Modifier.heightIn(max = 170.dp).verticalScroll(remember(ply) { ScrollState(0) }).padding(12.dp)) {
                         Text("Coach Nico ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.takeUnless { skip }?.color ?: Color(0xFF3D5A99))
