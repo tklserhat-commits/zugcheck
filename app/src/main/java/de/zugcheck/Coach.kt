@@ -121,17 +121,43 @@ object Coach {
         val side = piece.pieceSide
         if (bad) {
             if (doubled(after, side) > doubled(before, side)) return Note("Dadurch entsteht ein Doppelbauer.", Issue.STRUCTURE)
-            if (isolated(after, side) > isolated(before, side)) return Note("Danach steht ein Bauer isoliert, ohne Nachbarn, die ihn decken.", Issue.STRUCTURE)
+            if (isolated(after, side) > isolated(before, side)) return Note(pick(ply, "Danach steht ein Bauer isoliert, ohne Nachbarn, die ihn decken.", "Ein Bauer verliert seine Nachbarn und wird schwach.", "So entsteht ein Einzelgänger unter den Bauern."), Issue.STRUCTURE)
             val home = if (side == Side.WHITE) 1 else 6
             val king = squares.firstOrNull { after.getPiece(it).let { p -> p != Piece.NONE && p.pieceType == PieceType.KING && p.pieceSide == side } }
             if (piece.pieceType == PieceType.PAWN && king != null && rank(move.from) == home && kotlin.math.abs(file(king) - file(move.from)) <= 1 && file(king) !in 3..4)
-                return Note("Das lockert den Bauernschutz vor dem König.", Issue.STRUCTURE)
+                return Note(pick(ply, "Das lockert den Bauernschutz vor dem König.", "Der König bekommt dadurch weniger Deckung.", "Vor dem König entsteht eine Lücke."), Issue.STRUCTURE)
         } else {
             if (piece.pieceType == PieceType.PAWN && passed(after, move.to, side)) return Note("Das ist ein Freibauer, kein gegnerischer Bauer hält ihn auf.")
             if (piece.pieceType == PieceType.ROOK && squares.none { file(it) == file(move.to) && after.getPiece(it).let { p -> p != Piece.NONE && p.pieceType == PieceType.PAWN } })
                 return Note("Der Turm steht jetzt auf einer offenen Linie.")
         }
         return null
+    }
+
+    private fun pick(n: Int, vararg texts: String) = texts[(n / 2) % texts.size]
+
+    private val center = listOf("Die Mitte ist jetzt fester im Griff.", "Ein Bauer in der Mitte nimmt wichtige Felder weg.", "So wird Raum gewonnen.", "Wer die Mitte hat, hat mehr Möglichkeiten.", "Dahinter können sich die Figuren gut aufstellen.", "Ein klassischer Griff nach dem Zentrum.", "Das ist ein Anspruch auf die Brettmitte.", "Von hier aus kontrolliert der Bauer zwei wichtige Felder.")
+    private val remarks = mapOf(
+        PieceType.PAWN to listOf("Ein kleiner Schritt mit Wirkung.", "Der Bauer schafft Platz für die Figuren dahinter.", "Damit werden neue Felder kontrolliert.", "Die Bauernkette bekommt eine neue Form.", "So bekommt eine Figur im Hintergrund mehr Luft.", "Raumgewinn, Stück für Stück.", "Dieser Bauer nimmt dem Gegner ein Feld weg.", "Ein nützlicher Zug, der die Stellung ordnet.", "Jetzt wird langsam Druck aufgebaut.", "Bauernzüge prägen die ganze Partie, dieser auch.", "Das Gelände wird abgesteckt.", "Eine Linie oder Diagonale kann sich nun öffnen.", "Der Bauer rückt vor und wird zum Vorposten.", "Damit ändert sich, welche Felder sicher sind.", "Ein Zug für die Struktur.", "Schritt nach vorn, aber mit Bedacht.", "Hier wird ein Fundament gelegt.", "Der Plan auf diesem Flügel nimmt Gestalt an.", "Gegnerische Figuren haben jetzt weniger Auswahl.", "Ein stiller Zug, der später wichtig werden kann."),
+        PieceType.KNIGHT to listOf("Der Springer sucht sich ein neues Sprungbrett.", "Springer stehen in der Mitte besser als am Rand.", "Von dort aus sind neue Gabelfelder in Reichweite.", "Das Pferd wird aktiv.", "Ein typisches Springermanöver.", "Der Springer wechselt den Einsatzort.", "Er kann auch über andere Figuren hinweg wirken.", "Jetzt schaut der Springer auf andere Felder.", "So verbessert man Schritt für Schritt eine Figur.", "Ein beweglicher Helfer geht in Stellung."),
+        PieceType.BISHOP to listOf("Der Läufer sucht eine gute Diagonale.", "Lange Diagonalen sind die Stärke dieser Figur.", "Von hier wirkt er weit in die Stellung.", "Der Läufer wechselt die Blickrichtung.", "So bekommt er mehr Spielraum.", "Ein Läufer aus der Ferne kann sehr unangenehm sein.", "Er bleibt auf seiner Farbe und nutzt sie.", "Eine neue Schräge wird besetzt.", "Die Figur steht nun bereit.", "Fernwirkung, das kann der Läufer gut."),
+        PieceType.ROOK to listOf("Der Turm sucht eine freie Linie.", "Türme lieben offene Wege.", "So kommt die schwere Figur ins Spiel.", "Der Turm stellt sich für später auf.", "Auf der richtigen Linie ist er sehr stark.", "Zwei verbundene Türme wären ein gutes Ziel.", "Er deckt jetzt andere Felder.", "Der Turm wird umgruppiert."),
+        PieceType.QUEEN to listOf("Die Dame stellt sich neu auf.", "Sie wirkt in viele Richtungen zugleich.", "Mit der Dame immer auf Angriffe auf sie achten.", "Die stärkste Figur sucht ein gutes Feld.", "Von hier aus hat sie viel im Blick.", "Die Dame wird vorsichtig in Stellung gebracht.", "Ein Damenzug mit Übersicht.", "Jetzt können Dame und andere Figuren zusammenarbeiten."),
+        PieceType.KING to listOf("Der König passt auf sich auf.", "Ein kleiner Königsschritt.", "Sicherheit geht vor.", "Im Endspiel darf der König mutig mitspielen.", "Der König sucht ein besseres Feld.", "Auch der König hat seine Aufgabe.")
+    )
+
+    // Zählt, wie oft diese Figurenart schon gezogen wurde, damit die Sätze reihum drankommen
+    private fun cycle(before: Board, history: List<Move>, ply: Int, texts: List<String>): String {
+        if (texts.isEmpty()) return ""
+        val type = before.getPiece(history[ply].from).pieceType
+        val b = Board()
+        var count = 0
+        for (i in 0 until ply) {
+            if (i % 2 == ply % 2 && b.getPiece(history[i].from).pieceType == type) count++
+            b.doMove(history[i])
+        }
+        // Weiß und Schwarz beginnen an verschiedenen Stellen der Liste
+        return texts[(count + (ply % 2) * texts.size / 2) % texts.size]
     }
 
     fun explain(fen: String, move: Move, best: Move?, reply: Move?, bad: Boolean, ply: Int, history: List<Move>): Note {
@@ -141,10 +167,10 @@ object Coach {
         val captured = before.getPiece(move.to)
         if (bad) {
             if (reply != null && load(after.fen).apply { doMove(reply) }.isMated)
-                return Note("Danach ist sofort Matt möglich.", Issue.MATE_ALLOWED)
+                return Note(pick(ply, "Danach ist sofort Matt möglich.", "Jetzt droht Matt in einem Zug.", "Der König ist danach sofort erledigt."), Issue.MATE_ALLOWED)
             if (best != null) {
                 val alt = load(fen).apply { doMove(best) }
-                if (alt.isMated) return Note("Hier gab es ein Matt in einem Zug.", Issue.MATE_MISSED)
+                if (alt.isMated) return Note(pick(ply, "Hier gab es ein Matt in einem Zug.", "Du hättest sofort mattsetzen können.", "Ein Zug hätte gereicht, um mattzusetzen."), Issue.MATE_MISSED)
                 val prize = before.getPiece(best.to)
                 if (prize != Piece.NONE && before.squareAttackedBy(best.to, prize.pieceSide) == 0L)
                     return Note("Ungedeckt und gratis zu haben war: ${at(before, best.to)}.", Issue.MISSED)
@@ -153,7 +179,7 @@ object Coach {
             }
             val lost = loose(after)
             if (lost != null && value(after.getPiece(lost)) > (if (captured == Piece.NONE) 0 else value(captured)))
-                return Note("Jetzt hängt etwas: ${at(after, lost)}.", Issue.HANGING)
+                return Note(pick(ply, "Jetzt hängt etwas: ${at(after, lost)}.", "Pass auf ${at(after, lost)} auf, da fehlt der Schutz.", "Nun kann geschlagen werden: ${at(after, lost)}.", "Ungeschützt bleibt zurück: ${at(after, lost)}.", "Schau auf ${at(after, lost)}, das ist angreifbar."), Issue.HANGING)
             val newPin = pins(after, piece.pieceSide).firstOrNull { it !in pins(before, piece.pieceSide) }
             if (newPin != null) return Note("Es entsteht eine Fesselung: ${at(after, newPin.first)} kann schlecht weg, dahinter steht ${at(after, newPin.second)}.", Issue.PIN)
             if (best != null && gain(fen, best) >= 2)
@@ -177,10 +203,10 @@ object Coach {
             val fork = safeFork(after, move.to)
             if (fork.isNotEmpty()) return Note("Eine Gabel gegen ${fork.take(2).joinToString(" und ") { at(after, it) }}.")
             if (ply < 20 && (piece.pieceType == PieceType.KNIGHT || piece.pieceType == PieceType.BISHOP) && move.from.value().last() in "18")
-                return Note("Eine neue Figur ist entwickelt.")
+                return Note(pick(ply, "Eine neue Figur ist entwickelt.", "Wieder eine Figur im Spiel.", "Gute Entwicklung, die Figur macht jetzt mit.", "So kommt Leben in deine Aufstellung."))
             if (ply < 12 && piece.pieceType == PieceType.PAWN && move.to.value().lowercase() in listOf("d4", "e4", "d5", "e5"))
-                return Note("Das besetzt das Zentrum.")
+                return Note(cycle(before, history, ply, center))
         }
-        return strategy(before, after, move, bad) ?: Note("")
+        return strategy(before, after, move, bad) ?: Note(if (bad) "" else cycle(before, history, ply, remarks[piece.pieceType].orEmpty()))
     }
 }

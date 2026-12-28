@@ -35,12 +35,12 @@ import kotlinx.coroutines.withContext
 import kotlin.math.*
 
 enum class Tag(val symbol: String, val color: Color, val lines: List<String>) {
-    BEST("★", Color(0xFF19A974), listOf("Stark! Genau richtig: %s.", "Besser geht es nicht: %s.", "Volltreffer: %s.")),
-    GREAT("✓", Color(0xFF4F9D69), listOf("Sehr guter Zug: %s.", "Schön gespielt: %s.")),
-    GOOD("•", Color(0xFF7B8AA8), listOf("Solide: %s.", "Geht in Ordnung: %s. Da war aber etwas mehr drin.")),
-    INACC("?!", Color(0xFFD9A400), listOf("Hmm, etwas ungenau: %s.", "Das verschenkt ein bisschen: %s.")),
-    MIST("?", Color(0xFFE8731A), listOf("Das war ein Fehler: %s. Das hilft dem Gegner.", "Vorsicht, das war nicht gut: %s.")),
-    BLUNDER("??", Color(0xFFD6333F), listOf("Autsch, ein grober Patzer: %s.", "Oh nein, das tut richtig weh: %s."))
+    BEST("★", Color(0xFF19A974), listOf("Stark! Genau richtig: %s.", "Besser geht es nicht: %s.", "Volltreffer: %s.", "Das hätte ein Profi auch gespielt: %s.", "Perfekt gesehen: %s.", "Ganz genau, das war der Zug: %s.", "Klasse Entscheidung: %s.", "Da gibt es nichts zu meckern: %s.", "Exzellent: %s.", "Du hast den Nagel auf den Kopf getroffen: %s.")),
+    GREAT("✓", Color(0xFF4F9D69), listOf("Sehr guter Zug: %s.", "Schön gespielt: %s.", "Das gefällt mir: %s.", "Fast perfekt: %s.", "Gute Wahl: %s.", "So kann es weitergehen: %s.", "Das hat Hand und Fuß: %s.", "Sauber gemacht: %s.")),
+    GOOD("•", Color(0xFF7B8AA8), listOf("Solide: %s.", "Geht in Ordnung: %s. Da war aber etwas mehr drin.", "Ein vernünftiger Zug: %s.", "Kann man machen: %s.", "Nicht schlecht: %s.", "Das ist spielbar: %s.", "Ordentlich: %s. Es gab noch etwas Stärkeres.", "Ruhig weitergespielt: %s.")),
+    INACC("?!", Color(0xFFD9A400), listOf("Hmm, etwas ungenau: %s.", "Das verschenkt ein bisschen: %s.", "Nicht ganz sauber: %s.", "Hier lohnt ein zweiter Blick: %s.", "Kleiner Wackler: %s.", "Da ging mehr: %s.", "Etwas zu lässig: %s.", "Das lässt Chancen liegen: %s.")),
+    MIST("?", Color(0xFFE8731A), listOf("Das war ein Fehler: %s. Das hilft dem Gegner.", "Vorsicht, das war nicht gut: %s.", "Hier ist etwas schiefgegangen: %s.", "Moment mal: %s. Das kostet dich.", "Das war leider daneben: %s.", "Da hast du nicht alles gesehen: %s.", "Schade, das schwächt deine Stellung: %s.", "Das solltest du dir merken: %s war falsch.")),
+    BLUNDER("??", Color(0xFFD6333F), listOf("Autsch, ein grober Patzer: %s.", "Oh nein, das tut richtig weh: %s.", "Halt, stopp: %s. Das kann die Partie kosten.", "Puh, das ging gründlich schief: %s.", "Ein dicker Bock: %s.", "Da hat die Konzentration gefehlt: %s.", "Das ist ein schwerer Fehler: %s.", "Ausgerechnet das: %s. Sehr teuer."))
 }
 data class Game(val moves: List<Move>, val sans: List<String>, val fens: List<String>, val evals: List<Eval>, val tags: List<Tag>, val accuracy: String, val me: Side?)
 data class Online(val label: String, val pgn: String)
@@ -58,13 +58,13 @@ fun mySide(pgn: String, user: String): Side? {
 }
 
 // Sätze für Züge des Gegners
-fun opponentLine(tag: Tag) = when (tag) {
-    Tag.BEST -> "Dein Gegner spielt den besten Zug: %s."
-    Tag.GREAT -> "Guter Zug vom Gegner: %s."
-    Tag.GOOD -> "Dein Gegner spielt solide: %s."
-    Tag.INACC -> "Dein Gegner ist etwas ungenau: %s."
-    Tag.MIST -> "Fehler vom Gegner: %s. Das ist deine Chance."
-    Tag.BLUNDER -> "Dein Gegner patzt grob: %s. Nutz das aus!"
+fun opponentLines(tag: Tag) = when (tag) {
+    Tag.BEST -> listOf("Dein Gegner spielt den besten Zug: %s.", "Stark vom Gegner: %s.", "Er hat genau das Richtige gefunden: %s.", "Daran gibt es nichts zu rütteln: %s.", "Der Gegner passt gut auf: %s.")
+    Tag.GREAT -> listOf("Guter Zug vom Gegner: %s.", "Er spielt das ordentlich: %s.", "Die Antwort sitzt: %s.", "Dein Gegner bleibt dran: %s.", "Das war klug von ihm: %s.")
+    Tag.GOOD -> listOf("Dein Gegner spielt solide: %s.", "Ein normaler Zug von ihm: %s.", "Er macht nichts Besonderes: %s.", "Die Antwort ist in Ordnung: %s.", "Er wartet ab: %s.")
+    Tag.INACC -> listOf("Dein Gegner ist etwas ungenau: %s.", "Er lässt ein bisschen nach: %s.", "Nicht ganz genau von ihm: %s.", "Da hätte er mehr gehabt: %s.", "Ein kleiner Wackler beim Gegner: %s.")
+    Tag.MIST -> listOf("Fehler vom Gegner: %s. Das ist deine Chance.", "Er greift daneben: %s. Schau genau hin.", "Jetzt kannst du etwas holen: %s war schwach.", "Das hätte er nicht tun sollen: %s.", "Aufgepasst, er irrt sich: %s.")
+    Tag.BLUNDER -> listOf("Dein Gegner patzt grob: %s. Nutz das aus!", "Ein Geschenk für dich: %s.", "Er hat sich komplett vertan: %s.", "Jetzt zuschlagen: %s war ein Riesenfehler.", "Das ist deine große Chance: %s.")
 }
 
 fun win(cp: Int) = 100 / (1 + exp(-0.00368208 * cp.coerceIn(-1500, 1500)))
@@ -174,7 +174,10 @@ class MainActivity : ComponentActivity() {
             ?.let { " Dein Lernthema: ${it.key.label}, ${it.value} mal. ${it.key.tip}" } ?: ""
         var askAi by remember { mutableStateOf(false) }
         val text = if (tag == null) "Schauen wir uns deine Partie an. $color${g.accuracy}$lesson" else buildString {
-            append((if (opponent) opponentLine(tag) else tag.lines[ply % tag.lines.size]).format(plain(g.fens[ply - 1], g.moves[ply - 1])))
+            val lines = if (opponent) opponentLines(tag) else tag.lines
+            // Reihum: erst wenn alle Sätze dran waren, kommt wieder der erste
+            val used = (0 until ply - 1).count { g.tags[it] == tag && side(it) == side(ply - 1) }
+            append(lines[used % lines.size].format(plain(g.fens[ply - 1], g.moves[ply - 1])))
             best?.let { append(if (opponent) " Besser für ihn wäre: ${plain(g.fens[ply - 1], it)}." else " Besser wäre: ${plain(g.fens[ply - 1], it)}.") }
             val reply = g.evals[ply].best
             if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(if (opponent) " Du kannst jetzt spielen: ${plain(g.fens[ply], Move(reply, side(ply)))}." else " Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
@@ -276,8 +279,8 @@ class MainActivity : ComponentActivity() {
             val move = board.legalMoves().firstOrNull { it.from == from && it.to == sq } ?: return
             selected = null
             val mates = board.legalMoves().filter { it.from == from && it.to == sq }.any { m -> Board().apply { loadFromFen(g.fens[i]); doMove(m) }.isMated }
-            if ((move.from == best.from && move.to == best.to) || mates) { solved = true; feedback = "Richtig! ${plain(g.fens[i], best)} ist der beste Zug." }
-            else feedback = "${plain(g.fens[i], move)} ist es noch nicht. Versuch es nochmal."
+            if ((move.from == best.from && move.to == best.to) || mates) { solved = true; feedback = listOf("Richtig! %s ist der beste Zug.", "Genau so: %s!", "Treffer! %s sitzt.", "Super gefunden: %s.", "Jawohl, %s war gesucht.", "Stark verbessert: %s.")[n % 6].format(plain(g.fens[i], best)) }
+            else feedback = listOf("%s ist es noch nicht. Versuch es nochmal.", "Fast, aber %s reicht nicht.", "Nein, %s ist es nicht. Schau nochmal hin.", "%s löst das Problem nicht. Neuer Versuch!", "Überleg weiter, %s ist nicht der Zug.").random().format(plain(g.fens[i], move))
         }
 
         Column(Modifier.fillMaxSize().safeDrawingPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -312,6 +315,9 @@ class MainActivity : ComponentActivity() {
                         val id = resources.getIdentifier((if (f[0].isUpperCase()) "w" else "b") + f.lowercase(), "drawable", packageName)
                         Image(painterResource(id), f, Modifier.fillMaxSize())
                     }
+                    val label = sq.value().lowercase()
+                    if (col(i) == 0) Text(label.substring(1), Modifier.align(Alignment.TopStart).padding(start = 2.dp), color = Color(0xFF151A26), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    if (row(i) == 7) Text(label.substring(0, 1), Modifier.align(Alignment.BottomEnd).padding(end = 2.dp), color = Color(0xFF151A26), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
             }
             if (best != null) Canvas(Modifier.fillMaxSize()) {
