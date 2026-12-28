@@ -1,2 +1,3 @@
 Figuren: eigene Zeichnungen für ZugCheck.
 Engine: Stockfish (GPLv3).
+Stimme: Piper "Thorsten" (Datensatz CC0) über sherpa-onnx (Apache 2.0), mit espeak-ng (GPLv3).

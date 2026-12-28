@@ -3,7 +3,6 @@
 package de.zugcheck
 
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -25,7 +24,6 @@ import com.github.bhlangonijr.chesslib.move.Move
 import com.github.bhlangonijr.chesslib.move.MoveList
 import org.json.JSONObject
 import java.net.URL
-import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.*
 
@@ -75,11 +73,11 @@ class MainActivity : ComponentActivity() {
     private var muted by mutableStateOf(false)
     private var depth by mutableStateOf(14)
     private var online by mutableStateOf(listOf<Online>())
-    private var tts: TextToSpeech? = null
+    private lateinit var voice: Voice
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts?.language = Locale.GERMANY }
+        voice = Voice(applicationContext)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8FB4FF), background = Color(0xFF151A26), surface = Color(0xFF212838))) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -89,7 +87,8 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-    override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
+    override fun onStop() { voice.stop(); super.onStop() }
+    override fun onDestroy() { voice.shutdown(); super.onDestroy() }
 
     @Composable
     private fun Home() {
@@ -112,7 +111,7 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Review(g: Game) {
-        BackHandler { tts?.stop(); game = null; status = "" }
+        BackHandler { voice.stop(); game = null; status = "" }
         val tag = g.tags.getOrNull(ply - 1)
         val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
         val text = if (tag == null) "Schauen wir uns deine Partie an. ${g.accuracy}" else buildString {
@@ -121,7 +120,7 @@ class MainActivity : ComponentActivity() {
             val reply = g.evals[ply].best
             if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(" Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
         }
-        LaunchedEffect(ply, muted) { if (muted) tts?.stop() else tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "coach") }
+        LaunchedEffect(ply, muted) { if (muted) voice.stop() else voice.speak(text) }
         val strip = rememberLazyListState()
         LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
         val e = g.evals[ply]

@@ -14,6 +14,16 @@ jobs:
           curl -sSfL https://github.com/official-stockfish/Stockfish/releases/download/sf_17.1/stockfish-android-armv8.tar | tar x
           mkdir -p app/src/main/jniLibs/arm64-v8a
           cp stockfish/stockfish-android-armv8 app/src/main/jniLibs/arm64-v8a/libstockfish.so
+      - name: Piper-Stimme holen
+        run: |
+          base=https://github.com/k2-fsa/sherpa-onnx/releases/download
+          mkdir -p app/libs app/src/main/assets
+          curl -sSfL $base/v1.13.8/sherpa-onnx-static-link-onnxruntime-1.13.8.aar -o app/libs/sherpa-onnx.aar
+          echo "b22c3fc1b6a45666d28892bb2f7694beeb77a8362d7ebd77c1a5431ec9435471  app/libs/sherpa-onnx.aar" | sha256sum -c
+          curl -sSfL $base/tts-models/vits-piper-de_DE-thorsten-medium.tar.bz2 -o voice.tar.bz2
+          echo "50487d9c95fdf2191f31d2588569381063ba1591dcd4c7d4bdd30f12b2191714  voice.tar.bz2" | sha256sum -c
+          tar xjf voice.tar.bz2
+          mv vits-piper-de_DE-thorsten-medium app/src/main/assets/voice
       - run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with: { name: ZugCheck-apk, path: app/build/outputs/apk/debug/app-debug.apk }
