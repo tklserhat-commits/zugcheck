@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.SystemClock
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.TextToSpeech
 import androidx.compose.runtime.*
@@ -12,12 +13,22 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /** Nicos Stimme: Piper (Thorsten), offline. Falls Piper nicht lädt, spricht die Handy-Stimme. */
 class Voice(private val context: Context) {
-    /** Wahr, solange Nico spricht: dann bewegt sich sein Mund. */
+    /** Wahr, solange der Coach einen Text vorliest. */
     var speaking by mutableStateOf(false)
         private set
+
+    /** Lautstärke des gerade ausgegebenen Stücks, 0 in Sprechpausen. */
+    private var level by mutableFloatStateOf(0f)
+    private var deviceVoice = false
+
+    /** Mundöffnung von 0 bis 1. Die Handy-Stimme liefert keine Lautstärke, dort läuft ein fester Takt. */
+    fun loudness(): Float = if (deviceVoice) abs(sin(SystemClock.uptimeMillis() / 60f)) else level
 
     private val worker = Executors.newSingleThreadExecutor()
     private val latest = AtomicInteger()
@@ -51,6 +62,7 @@ class Voice(private val context: Context) {
             piper = tts
         } catch (e: Throwable) {
             android.util.Log.e("ZugCheck", "Piper nicht verfügbar", e)
+            deviceVoice = true
             fallback = TextToSpeech(context) {
                 if (it == TextToSpeech.SUCCESS) {
                     fallback?.language = Locale.GERMANY
@@ -107,10 +119,16 @@ class Voice(private val context: Context) {
     private fun write(out: AudioTrack, samples: FloatArray, id: Int) {
         var pos = 0
         while (pos < samples.size && id == latest.get()) {
-            val n = out.write(samples, pos, minOf(1024, samples.size - pos), AudioTrack.WRITE_BLOCKING)
-            if (n <= 0) return
+            val size = minOf(1024, samples.size - pos)
+            var sum = 0f
+            for (i in pos until pos + size) sum += samples[i] * samples[i]
+            val rms = sqrt(sum / size)
+            level = if (rms < .015f) 0f else (rms * 6f).coerceAtMost(1f)
+            val n = out.write(samples, pos, size, AudioTrack.WRITE_BLOCKING)
+            if (n <= 0) break
             pos += n
         }
+        level = 0f // während der nächste Satz berechnet wird, bleibt der Mund zu
     }
 
     private fun silence() {
@@ -122,6 +140,7 @@ class Voice(private val context: Context) {
     fun stop() {
         latest.incrementAndGet()
         speaking = false
+        level = 0f
         worker.execute { silence() }
     }
 

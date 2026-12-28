@@ -39,9 +39,9 @@ private fun vertical(top: Long, bottom: Long, from: Float, to: Float) =
 private fun DrawScope.line(d: String, color: Color, width: Float) =
     drawPath(path(d), color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
-/** Der Coach in 2D. [moment] startet die Geste neu, [talking] bewegt den Mund. */
+/** Der Coach in 2D. [moment] startet die Geste neu, [loudness] öffnet den Mund, während [talking] gilt. */
 @Composable
-fun CoachFigure(figure: Figure, mood: Mood, moment: Int, talking: Boolean, modifier: Modifier = Modifier) {
+fun CoachFigure(figure: Figure, mood: Mood, moment: Int, talking: Boolean, loudness: () -> Float, modifier: Modifier = Modifier) {
     var time by remember { mutableFloatStateOf(0f) }
     var since by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
@@ -51,15 +51,14 @@ fun CoachFigure(figure: Figure, mood: Mood, moment: Int, talking: Boolean, modif
     LaunchedEffect(mood, moment) { since = time }
     Canvas(modifier.semantics { contentDescription = figure.label }) {
         scale(size.minDimension / 512f, pivot = Offset.Zero) {
-            clipPath(Path().apply { addOval(Rect(0f, 0f, 512f, 512f)) }) { coach(figure, mood, time, time - since, talking) }
+            clipPath(Path().apply { addOval(Rect(0f, 0f, 512f, 512f)) }) { coach(figure, mood, time, time - since, talking, if (talking) loudness() else 0f) }
         }
     }
 }
 
-private fun DrawScope.coach(figure: Figure, mood: Mood, t: Float, u: Float, talking: Boolean) {
+private fun DrawScope.coach(figure: Figure, mood: Mood, t: Float, u: Float, talking: Boolean, talk: Float) {
     // Gesten laufen nur kurz nach einem neuen Zug, der Gesichtsausdruck bleibt
     val e = (u / .25f).coerceIn(0f, 1f) * ((1.8f - u) / .25f).coerceIn(0f, 1f)
-    val talk = if (talking) abs(sin(t * 17)) * .7f + abs(sin(t * 7)) * .3f else 0f
     val breath = sin(t * 2.4f) * 2
     var x = 0f; var y = 0f; var turn = 0f
     var brow = 0f; var tilt = 0f; var lookX = 0f; var lookY = 0f; var wide = 1f
@@ -145,11 +144,13 @@ private fun DrawScope.mouth(mood: Mood, u: Float, talking: Boolean, talk: Float)
             fill(d, mouthRed)
             line(d, mouthRed, 7f)
         }
-        talking -> {
+        talk > .08f -> {
             val d = (talk * 34).toInt()
             fill("M216 294 q40 -9 80 0 q-6 ${8 + d} -40 ${9 + d} q-34 -1 -40 -${9 + d}z", mouthRed)
             fill("M220 294 q36 -8 72 0 l-3 7 q-33 6 -66 0z", Color.White)
         }
+        // Sprechpause: Mund geschlossen
+        talking -> line("M222 300 q34 18 68 0", Color(0xFF5A1C1C), 8f)
         mood == Mood.THINKING -> line("M232 310 q26 3 52 -8", Color(0xFF5A1C1C), 8f)
         else -> {
             fill("M212 290 q44 -10 88 0 q-6 36 -44 38 q-38 -2 -44 -38z", mouthRed)

@@ -141,7 +141,7 @@ class MainActivity : ComponentActivity() {
                         .border(2.dp, if (on) accent else Color.Transparent, RoundedCornerShape(18.dp))
                         .clickable(enabled = !busy) { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply(); if (!muted) voice.speak(f.greeting) }.padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        CoachFigure(f, Mood.NEUTRAL, 0, on && voice.speaking, Modifier.size(76.dp))
+                        CoachFigure(f, Mood.NEUTRAL, 0, on && voice.speaking, voice::loudness, Modifier.size(76.dp))
                         Text(f.label.removePrefix("Coach "), fontWeight = FontWeight.Bold)
                     }
                 }
@@ -219,7 +219,7 @@ class MainActivity : ComponentActivity() {
                     opponent -> when (tag) { Tag.MIST, Tag.BLUNDER -> Mood.HAPPY; Tag.BEST -> Mood.THINKING; else -> Mood.NEUTRAL }
                     else -> when (tag) { Tag.BEST, Tag.GREAT -> Mood.HAPPY; Tag.INACC -> Mood.THINKING; Tag.MIST, Tag.BLUNDER -> Mood.SHOCKED; else -> Mood.NEUTRAL }
                 }
-                CoachFigure(figure, mood, ply, voice.speaking, Modifier.size(88.dp))
+                CoachFigure(figure, mood, ply, voice.speaking, voice::loudness, Modifier.size(88.dp))
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
                     Column(Modifier.heightIn(max = 170.dp).verticalScroll(remember(ply) { ScrollState(0) }).padding(12.dp)) {
                         Text("${figure.label} ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.takeUnless { skip }?.color ?: Color(0xFF3D5A99))
