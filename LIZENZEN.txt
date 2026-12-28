@@ -1,2 +1,2 @@
-Figuren: "cburnett" von Colin M.L. Burnett (GPLv2+), aus lichess-org/lila.
+Figuren: eigene Zeichnungen für ZugCheck.
 Engine: Stockfish (GPLv3).
