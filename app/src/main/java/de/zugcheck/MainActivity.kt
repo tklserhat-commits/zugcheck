@@ -127,10 +127,10 @@ class MainActivity : ComponentActivity() {
         val e = g.evals[ply]
         Column(Modifier.fillMaxSize().safeDrawingPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.padding(12.dp).heightIn(min = 110.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Image(painterResource(R.drawable.coach_theo), "Coach Theo", Modifier.size(64.dp))
+                Image(painterResource(R.drawable.coach_nico), "Coach Nico", Modifier.size(64.dp))
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
                     Column(Modifier.padding(12.dp)) {
-                        Text("Coach Theo ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.color ?: Color(0xFF3D5A99))
+                        Text("Coach Nico ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.color ?: Color(0xFF3D5A99))
                         Text(text)
                     }
                 }
