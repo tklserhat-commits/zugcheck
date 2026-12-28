@@ -44,6 +44,8 @@ private fun DrawScope.line(d: String, color: Color, width: Float) =
 fun CoachFigure(figure: Figure, mood: Mood, moment: Int, talking: Boolean, loudness: () -> Float, modifier: Modifier = Modifier) {
     var time by remember { mutableFloatStateOf(0f) }
     var since by remember { mutableFloatStateOf(0f) }
+    // Geglättete Mundöffnung und Zeitpunkt des letzten Bildes
+    val smooth = remember { floatArrayOf(0f, 0f) }
     LaunchedEffect(Unit) {
         val start = withFrameNanos { it }
         while (true) withFrameNanos { time = (it - start) / 1e9f }
@@ -51,7 +53,14 @@ fun CoachFigure(figure: Figure, mood: Mood, moment: Int, talking: Boolean, loudn
     LaunchedEffect(mood, moment) { since = time }
     Canvas(modifier.semantics { contentDescription = figure.label }) {
         scale(size.minDimension / 512f, pivot = Offset.Zero) {
-            clipPath(Path().apply { addOval(Rect(0f, 0f, 512f, 512f)) }) { coach(figure, mood, time, time - since, talking, if (talking) loudness() else 0f) }
+            clipPath(Path().apply { addOval(Rect(0f, 0f, 512f, 512f)) }) {
+                val target = if (talking) loudness() else 0f
+                // Walters Schnurrbart lässt schnelle Wechsel zappelig wirken, darum folgt sein Mund träger
+                val step = if (figure == Figure.WALTER) ((time - smooth[1]) / .14f).coerceIn(0f, 1f) else 1f
+                smooth[0] += (target - smooth[0]) * step
+                smooth[1] = time
+                coach(figure, mood, time, time - since, talking, if (talking) smooth[0] else 0f)
+            }
         }
     }
 }
