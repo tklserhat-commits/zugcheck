@@ -14,14 +14,19 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlin.math.*
 
+/** Die wählbaren Coaches mit ihren Farben. */
+enum class Figure(val label: String, val bgTop: Long, val bgBottom: Long, val shirtTop: Long, val shirtBottom: Long,
+                  val seam: Long, val badge: Long, val skin: Long, val shade: Long, val nose: Long, val brows: Long) {
+    NICO("Coach Nico", 0xFF5B8DEF, 0xFF27346B, 0xFF1FBF8A, 0xFF0E7D5A, 0xFF0A6346, 0xFF27346B, 0xFFF8C9A2, 0xFFE8AE85, 0xFFC98A63, 0xFF3B2418),
+    WALTER("Opa Walter", 0xFF3FA7A0, 0xFF14484C, 0xFF8C3B4A, 0xFF5E2230, 0xFF451722, 0xFF14484C, 0xFFF3C3A0, 0xFFDFA27D, 0xFFBD7D5C, 0xFF8D929C)
+}
+
 enum class Mood { NEUTRAL, HAPPY, SHOCKED, THINKING }
 
 private val paths = HashMap<String, Path>()
 private fun path(d: String) = paths.getOrPut(d) { PathParser().parsePathString(d).toPath() }
 
-private val dark = Color(0xFF3B2418)
 private val mouthRed = Color(0xFF7D2A2A)
-private val skinShade = Color(0xFFE8AE85)
 private val frameColor = Color(0xFF1B1F38)
 
 private fun vertical(top: Long, bottom: Long, from: Float, to: Float) =
@@ -30,9 +35,9 @@ private fun vertical(top: Long, bottom: Long, from: Float, to: Float) =
 private fun DrawScope.line(d: String, color: Color, width: Float) =
     drawPath(path(d), color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
 
-/** Coach Nico in 2D. [moment] startet die Geste neu, [talking] bewegt den Mund. */
+/** Der Coach in 2D. [moment] startet die Geste neu, [talking] bewegt den Mund. */
 @Composable
-fun Nico(mood: Mood, moment: Int, talking: Boolean, modifier: Modifier = Modifier) {
+fun CoachFigure(figure: Figure, mood: Mood, moment: Int, talking: Boolean, modifier: Modifier = Modifier) {
     var time by remember { mutableFloatStateOf(0f) }
     var since by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
@@ -40,14 +45,14 @@ fun Nico(mood: Mood, moment: Int, talking: Boolean, modifier: Modifier = Modifie
         while (true) withFrameNanos { time = (it - start) / 1e9f }
     }
     LaunchedEffect(mood, moment) { since = time }
-    Canvas(modifier.semantics { contentDescription = "Coach Nico" }) {
+    Canvas(modifier.semantics { contentDescription = figure.label }) {
         scale(size.minDimension / 512f, pivot = Offset.Zero) {
-            clipPath(Path().apply { addOval(Rect(0f, 0f, 512f, 512f)) }) { nico(mood, time, time - since, talking) }
+            clipPath(Path().apply { addOval(Rect(0f, 0f, 512f, 512f)) }) { coach(figure, mood, time, time - since, talking) }
         }
     }
 }
 
-private fun DrawScope.nico(mood: Mood, t: Float, u: Float, talking: Boolean) {
+private fun DrawScope.coach(figure: Figure, mood: Mood, t: Float, u: Float, talking: Boolean) {
     // Gesten laufen nur kurz nach einem neuen Zug, der Gesichtsausdruck bleibt
     val e = (u / .25f).coerceIn(0f, 1f) * ((1.8f - u) / .25f).coerceIn(0f, 1f)
     val talk = if (talking) abs(sin(t * 17)) * .7f + abs(sin(t * 7)) * .3f else 0f
@@ -61,26 +66,33 @@ private fun DrawScope.nico(mood: Mood, t: Float, u: Float, talking: Boolean) {
         Mood.THINKING -> { turn = -7f; lookX = 7f; lookY = -7f; brow = -3f }
     }
 
-    drawCircle(vertical(0xFF5B8DEF, 0xFF27346B, 0f, 512f), 256f, Offset(256f, 256f))
+    drawCircle(vertical(figure.bgTop, figure.bgBottom, 0f, 512f), 256f, Offset(256f, 256f))
     drawCircle(Color.White.copy(alpha = .07f), 179f, Offset(256f, 225f))
 
     // Körper und Hals bewegen sich senkrecht genau wie der Kopf
     translate(x * .25f, y + breath * .6f) {
-        drawPath(path("M75 530 Q95 385 210 370 L302 370 Q417 385 437 530z"), vertical(0xFF1FBF8A, 0xFF0E7D5A, 370f, 530f))
-        drawPath(path("M210 330 h92 v65 q-46 30 -92 0z"), Color(0xFFE3A57E))
+        drawPath(path("M75 530 Q95 385 210 370 L302 370 Q417 385 437 530z"), vertical(figure.shirtTop, figure.shirtBottom, 370f, 530f))
+        drawPath(path("M210 330 h92 v65 q-46 30 -92 0z"), Color(figure.shade))
         drawPath(path("M194 366 L256 434 L217 458 L172 381z M318 366 L256 434 L295 458 L340 381z"), Color(0xFFF4F7FD))
-        line("M256 434 V520", Color(0xFF0A6346), 7f)
+        line("M256 434 V520", Color(figure.seam), 7f)
         drawCircle(Color.White, 36f, Offset(350f, 420f))
-        drawPath(path("M335 440 h34 v-8 h-4 q8 -28 -18 -40 l-4 7 -15 19 8 8 12 -6 q-2 8 -10 12z"), Color(0xFF27346B))
+        drawPath(path("M335 440 h34 v-8 h-4 q8 -28 -18 -40 l-4 7 -15 19 8 8 12 -6 q-2 8 -10 12z"), Color(figure.badge))
     }
 
     withTransform({ translate(x, y + breath * .6f); rotate(turn, Offset(256f, 340f)) }) {
-        drawOval(skinShade, Offset(113f, 209f), Size(38f, 62f))
-        drawOval(skinShade, Offset(361f, 209f), Size(38f, 62f))
-        drawPath(path("M140 150 H372 V255 Q368 360 256 365 Q144 360 140 255z"), Color(0xFFF8C9A2))
-        drawPath(path("M140 220 Q146 278 185 277 Q222 266 256 276 Q290 266 327 277 Q366 278 372 220 Q384 360 256 366 Q128 360 140 220z"), Color(0xFF784B34))
-        drawPath(path("M135 205 Q105 75 243 77 Q290 40 345 70 Q390 90 383 118 Q412 140 372 215 Q370 165 345 147 Q262 190 170 155 Q145 170 135 205z"), vertical(0xFF74452B, 0xFF4A2A1C, 58f, 215f))
-        line("M195 118 Q240 80 333 86", Color(0xFF94603C), 10f)
+        drawOval(Color(figure.shade), Offset(113f, 209f), Size(38f, 62f))
+        drawOval(Color(figure.shade), Offset(361f, 209f), Size(38f, 62f))
+        drawPath(path("M140 150 H372 V255 Q368 360 256 365 Q144 360 140 255z"), Color(figure.skin))
+        if (figure == Figure.NICO) {
+            drawPath(path("M140 220 Q146 278 185 277 Q222 266 256 276 Q290 266 327 277 Q366 278 372 220 Q384 360 256 366 Q128 360 140 220z"), Color(0xFF784B34))
+            drawPath(path("M135 205 Q105 75 243 77 Q290 40 345 70 Q390 90 383 118 Q412 140 372 215 Q370 165 345 147 Q262 190 170 155 Q145 170 135 205z"), vertical(0xFF74452B, 0xFF4A2A1C, 58f, 215f))
+            line("M195 118 Q240 80 333 86", Color(0xFF94603C), 10f)
+        } else {
+            // Walter: grauer Haarkranz und Glatze
+            drawPath(path("M140 232 Q105 150 160 118 Q150 160 160 185 Q142 200 140 232z M372 232 Q407 150 352 118 Q362 160 352 185 Q370 200 372 232z"), Color(0xFFD9DDE5))
+            drawPath(path("M160 152 Q160 82 256 82 Q352 82 352 152z"), Color(figure.skin))
+            line("M205 112 Q240 96 275 103", Color(0xFFFBDCC4), 12f)
+        }
 
         // Augen, alle paar Sekunden ein Lidschlag
         val blink = (abs(t % 3.4f - 1.7f) / .11f).coerceAtMost(1f)
@@ -91,18 +103,26 @@ private fun DrawScope.nico(mood: Mood, t: Float, u: Float, talking: Boolean) {
             if (blink > .35f) {
                 drawCircle(Color(0xFF243057), 11f, Offset(eye + lookX, 232 + lookY))
                 drawCircle(Color.White, 3.5f, Offset(eye + lookX + 4, 228 + lookY))
-            } else translate(eye, 232f) { line("M-18 0 q18 6 36 0", dark, 4f) }
+            } else translate(eye, 232f) { line("M-18 0 q18 6 36 0", Color(figure.brows), 4f) }
         }
         for ((center, side) in listOf(204f to 1f, 309f to -1f)) {
             withTransform({ rotate(side * tilt, Offset(center, 195 + brow)); translate(center, 200 + brow) }) {
-                line("M-31 0 q31 -15 62 0", dark, 12f)
+                line("M-31 0 q31 -15 62 0", Color(figure.brows), 12f)
             }
         }
 
-        for (left in listOf(163f, 268f)) drawRoundRect(frameColor, Offset(left, 203f), Size(81f, 58f), CornerRadius(21f), style = Stroke(9f))
-        line("M244 221 q12 -10 24 0 M163 222 L139 217 M349 222 L373 217", frameColor, 9f)
-        line("M254 236 L246 268 q10 8 24 1", Color(0xFFC98A63), 7f)
+        if (figure == Figure.NICO) {
+            for (left in listOf(163f, 268f)) drawRoundRect(frameColor, Offset(left, 203f), Size(81f, 58f), CornerRadius(21f), style = Stroke(9f))
+            line("M244 221 q12 -10 24 0 M163 222 L139 217 M349 222 L373 217", frameColor, 9f)
+        } else {
+            val gold = Color(0xFF7A5A22)
+            for (center in listOf(204f, 309f)) drawCircle(gold, 37f, Offset(center, 233f), style = Stroke(6f))
+            line("M241 228 q15 -10 31 0 M167 228 L139 217 M346 228 L373 217", gold, 6f)
+        }
+        line("M254 236 L246 268 q10 8 24 1", Color(figure.nose), 7f)
         mouth(mood, u, talking, talk)
+        // Schnurrbart liegt über dem Mund
+        if (figure == Figure.WALTER) drawPath(path("M256 268 Q225 258 193 296 Q228 302 256 283 Q284 302 319 296 Q287 258 256 268z"), Color(0xFFE4E7EE))
     }
 }
 

@@ -101,6 +101,7 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var muted by mutableStateOf(false)
     private var rateOpponent by mutableStateOf(true)
+    private var figure by mutableStateOf(Figure.NICO)
     private var depth by mutableStateOf(14)
     private var online by mutableStateOf(listOf<Online>())
     private lateinit var voice: Voice
@@ -109,6 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(state)
         voice = Voice(applicationContext)
         rateOpponent = getPreferences(MODE_PRIVATE).getBoolean("rateOpponent", true)
+        figure = if (getPreferences(MODE_PRIVATE).getBoolean("walter", false)) Figure.WALTER else Figure.NICO
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8FB4FF), background = Color(0xFF151A26), surface = Color(0xFF212838))) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -138,6 +140,11 @@ class MainActivity : ComponentActivity() {
             item { OutlinedTextField(user, { user = it; prefs.edit().putString(key, it).apply() }, Modifier.fillMaxWidth(), label = { Text(if (lichess) "Lichess Benutzername" else "chess.com Benutzername") }, singleLine = true) }
             item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich").forEach { (d, n) -> FilterChip(depth == d, { depth = d }, { Text(n) }) }
+            } }
+            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Figure.values().forEach { f ->
+                    FilterChip(figure == f, { figure = f; prefs.edit().putBoolean("walter", f == Figure.WALTER).apply() }, { Text(f.label) })
+                }
             } }
             item { FilterChip(rateOpponent, { rateOpponent = !rateOpponent; prefs.edit().putBoolean("rateOpponent", rateOpponent).apply() }, { Text(if (rateOpponent) "Gegnerzüge werden bewertet" else "Gegnerzüge werden nicht bewertet") }) }
             item { Button({ if (lichess) loadLichess(user.trim()) else load(user.trim().lowercase()) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Letzte Partien laden") } }
@@ -201,10 +208,10 @@ class MainActivity : ComponentActivity() {
                     opponent -> when (tag) { Tag.MIST, Tag.BLUNDER -> Mood.HAPPY; Tag.BEST -> Mood.THINKING; else -> Mood.NEUTRAL }
                     else -> when (tag) { Tag.BEST, Tag.GREAT -> Mood.HAPPY; Tag.INACC -> Mood.THINKING; Tag.MIST, Tag.BLUNDER -> Mood.SHOCKED; else -> Mood.NEUTRAL }
                 }
-                Nico(mood, ply, voice.speaking, Modifier.size(88.dp))
+                CoachFigure(figure, mood, ply, voice.speaking, Modifier.size(88.dp))
                 Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
                     Column(Modifier.heightIn(max = 170.dp).verticalScroll(remember(ply) { ScrollState(0) }).padding(12.dp)) {
-                        Text("Coach Nico ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.takeUnless { skip }?.color ?: Color(0xFF3D5A99))
+                        Text("${figure.label} ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.takeUnless { skip }?.color ?: Color(0xFF3D5A99))
                         Text(full)
                     }
                 }
