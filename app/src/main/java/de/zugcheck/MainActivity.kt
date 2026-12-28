@@ -1,167 +1,222 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package de.zugcheck
 
-import android.app.Activity
-import android.app.AlertDialog
-import android.graphics.Color
 import android.os.Bundle
-import android.text.SpannableStringBuilder
-import android.text.Spanned
-import android.text.TextPaint
-import android.text.method.LinkMovementMethod
-import android.text.style.BackgroundColorSpan
-import android.text.style.ClickableSpan
-import android.view.View
-import android.widget.*
+import android.speech.tts.TextToSpeech
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.*
 import com.github.bhlangonijr.chesslib.*
 import com.github.bhlangonijr.chesslib.move.Move
 import com.github.bhlangonijr.chesslib.move.MoveList
 import org.json.JSONObject
 import java.net.URL
+import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.math.*
 
-enum class Tag(val symbol: String, val text: String, hex: String) {
-    BEST("★", "Bester Zug", "#19A974"), GREAT("✓", "Sehr gut", "#4F9D69"), GOOD("•", "Solide", "#7B8AA8"),
-    INACC("?!", "Ungenauigkeit", "#D9A400"), MIST("?", "Fehler", "#E8731A"), BLUNDER("??", "Grober Patzer", "#D6333F");
-    val color = Color.parseColor(hex)
+enum class Tag(val symbol: String, val color: Color, val lines: List<String>) {
+    BEST("★", Color(0xFF19A974), listOf("Stark! %s ist genau der richtige Zug.", "%s, besser geht es nicht.", "Volltreffer mit %s.")),
+    GREAT("✓", Color(0xFF4F9D69), listOf("%s ist ein sehr guter Zug.", "Schön gespielt, %s passt.")),
+    GOOD("•", Color(0xFF7B8AA8), listOf("%s ist solide.", "%s geht in Ordnung, da war aber etwas mehr drin.")),
+    INACC("?!", Color(0xFFD9A400), listOf("Hmm, %s ist etwas ungenau.", "%s verschenkt ein bisschen.")),
+    MIST("?", Color(0xFFE8731A), listOf("Das war ein Fehler. %s hilft dem Gegner.", "Vorsicht, %s war nicht gut.")),
+    BLUNDER("??", Color(0xFFD6333F), listOf("Autsch! %s ist ein grober Patzer.", "Oh nein, %s tut richtig weh."))
 }
+data class Game(val moves: List<Move>, val sans: List<String>, val fens: List<String>, val evals: List<Eval>, val tags: List<Tag>, val accuracy: String)
+data class Online(val label: String, val pgn: String, val black: String)
 
-class MainActivity : Activity() {
-    private lateinit var boardView: BoardView
-    private lateinit var info: TextView
-    private lateinit var moveText: TextView
-    private lateinit var user: EditText
-    private lateinit var pgn: EditText
-    private lateinit var depthChoice: Spinner
-    private var moves = listOf<Move>(); private var sans = listOf<String>()
-    private var fens = listOf(Board().fen); private var evals = listOf<Eval>(); private var tags = listOf<Tag>()
-    private var ply = 0; private var busy = false; private var summary = ""
+fun win(cp: Int) = 100 / (1 + exp(-0.00368208 * cp.coerceIn(-1500, 1500)))
+fun side(ply: Int) = if (ply % 2 == 0) Side.WHITE else Side.BLACK
+fun san(fen: String, move: Move): String = MoveList(fen).apply { add(move) }.toSanArray()[0]
+fun spoken(s: String) = s.replace("O-O-O", "lange Rochade").replace("O-O", "kurze Rochade")
+    .replace("N", "Springer ").replace("B", "Läufer ").replace("R", "Turm ").replace("Q", "Dame ").replace("K", "König ")
+    .replace("x", " schlägt ").replace("+", " Schach").replace("#", " matt").replace("=", " wird ")
+
+class MainActivity : ComponentActivity() {
+    private var game by mutableStateOf<Game?>(null)
+    private var ply by mutableStateOf(0)
+    private var flipped by mutableStateOf(false)
+    private var status by mutableStateOf("")
+    private var busy by mutableStateOf(false)
+    private var muted by mutableStateOf(false)
+    private var depth by mutableStateOf(14)
+    private var online by mutableStateOf(listOf<Online>())
+    private var tts: TextToSpeech? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 16, 16, 16) }
-        fun button(label: String, parent: LinearLayout, action: () -> Unit) = Button(this).also {
-            it.text = label; it.isAllCaps = false; it.setOnClickListener { _ -> action() }
-            parent.addView(it, if (parent.orientation == LinearLayout.HORIZONTAL) LinearLayout.LayoutParams(0, -2, 1f) else LinearLayout.LayoutParams(-1, -2))
+        tts = TextToSpeech(this) { if (it == TextToSpeech.SUCCESS) tts?.language = Locale.GERMANY }
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8FB4FF), background = Color(0xFF151A26), surface = Color(0xFF212838))) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    val g = game
+                    if (g == null) Home() else Review(g)
+                }
+            }
         }
-        val prefs = getPreferences(MODE_PRIVATE)
-        user = EditText(this).apply { hint = "chess.com Benutzername"; isSingleLine = true; setText(prefs.getString("user", "")) }
-        root.addView(user)
-        button("Letzte Partien laden", root) { prefs.edit().putString("user", user.text.toString()).apply(); loadGames() }
-        pgn = EditText(this).apply { hint = "… oder PGN einfügen"; maxLines = 3 }
-        root.addView(pgn)
-        depthChoice = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Schnell (Tiefe 10)", "Normal (Tiefe 14)", "Gründlich (Tiefe 18)"))
-            setSelection(1)
+    }
+    override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
+
+    @Composable
+    private fun Home() {
+        val prefs = remember { getPreferences(MODE_PRIVATE) }
+        var user by remember { mutableStateOf(prefs.getString("user", "") ?: "") }
+        var pgn by remember { mutableStateOf("") }
+        LazyColumn(Modifier.safeDrawingPadding().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            item { Text("ZugCheck", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold) }
+            item { OutlinedTextField(user, { user = it }, Modifier.fillMaxWidth(), label = { Text("chess.com Benutzername") }, singleLine = true) }
+            item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(10 to "Schnell", 14 to "Normal", 18 to "Gründlich").forEach { (d, n) -> FilterChip(depth == d, { depth = d }, { Text(n) }) }
+            } }
+            item { Button({ prefs.edit().putString("user", user).apply(); load(user.trim().lowercase()) }, Modifier.fillMaxWidth(), enabled = !busy) { Text("Letzte Partien laden") } }
+            if (status.isNotEmpty()) item { Text(status) }
+            items(online) { o -> Card(onClick = { if (!busy) { flipped = o.black == user.trim().lowercase(); review(o.pgn) } }, modifier = Modifier.fillMaxWidth()) { Text(o.label, Modifier.padding(16.dp)) } }
+            item { OutlinedTextField(pgn, { pgn = it }, Modifier.fillMaxWidth(), label = { Text("Oder PGN einfügen") }, maxLines = 4) }
+            item { OutlinedButton({ review(pgn) }, Modifier.fillMaxWidth(), enabled = !busy && pgn.isNotBlank()) { Text("PGN analysieren") } }
         }
-        root.addView(depthChoice)
-        button("Partie analysieren", root) { review(pgn.text.toString()) }
-        boardView = BoardView(this); root.addView(boardView)
-        info = TextView(this).apply { textSize = 16f; setPadding(8, 16, 8, 16) }; root.addView(info)
-        val nav = LinearLayout(this); root.addView(nav)
-        button("⏮", nav) { go(0) }; button("◀", nav) { go(ply - 1) }; button("▶", nav) { go(ply + 1) }
-        button("⏭", nav) { go(moves.size) }; button("⇅", nav) { boardView.flipped = !boardView.flipped; boardView.invalidate() }
-        moveText = TextView(this).apply { textSize = 17f; movementMethod = LinkMovementMethod.getInstance() }; root.addView(moveText)
-        setContentView(ScrollView(this).apply { addView(root) })
-        go(0)
     }
 
-    private fun loadGames() {
-        val name = user.text.toString().trim().lowercase()
+    @Composable
+    private fun Review(g: Game) {
+        BackHandler { tts?.stop(); game = null; status = "" }
+        val tag = g.tags.getOrNull(ply - 1)
+        val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
+        val text = if (tag == null) "Schauen wir uns deine Partie an. ${g.accuracy}" else buildString {
+            append(tag.lines[ply % tag.lines.size].format(g.sans[ply - 1]))
+            best?.let { append(" Stärker war ${san(g.fens[ply - 1], it)}.") }
+            val reply = g.evals[ply].best
+            if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(" Jetzt droht ${san(g.fens[ply], Move(reply, side(ply)))}.")
+        }
+        LaunchedEffect(ply, muted) { if (muted) tts?.stop() else tts?.speak(spoken(text), TextToSpeech.QUEUE_FLUSH, null, "coach") }
+        val strip = rememberLazyListState()
+        LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
+        val e = g.evals[ply]
+        Column(Modifier.fillMaxSize().safeDrawingPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(12.dp).heightIn(min = 110.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("🧑‍🏫", fontSize = 44.sp)
+                Surface(Modifier.weight(1f).clickable { muted = !muted }, shape = RoundedCornerShape(4.dp, 18.dp, 18.dp, 18.dp), color = Color(0xFFF1F4FA), contentColor = Color(0xFF151A26)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text("Coach Theo ${if (muted) "🔇" else "🔊"}", fontWeight = FontWeight.Bold, color = tag?.color ?: Color(0xFF3D5A99))
+                        Text(text)
+                    }
+                }
+            }
+            LinearProgressIndicator(progress = { (win(e.cp) / 100).toFloat() }, Modifier.fillMaxWidth().height(10.dp), color = Color.White, trackColor = Color.Black)
+            ChessBoard(g, tag, best)
+            Text(e.mate?.let { "Matt in ${abs(it)}" } ?: "Bewertung %+.2f".format(e.cp / 100.0), Modifier.padding(horizontal = 12.dp))
+            LazyRow(state = strip, contentPadding = PaddingValues(horizontal = 12.dp)) {
+                itemsIndexed(g.sans) { i, s ->
+                    Text("${if (i % 2 == 0) "${i / 2 + 1}. " else ""}$s ${g.tags[i].symbol}",
+                        Modifier.clip(RoundedCornerShape(6.dp)).background(if (ply == i + 1) Color(0xFF3A4563) else Color.Transparent).clickable { ply = i + 1 }.padding(8.dp), color = g.tags[i].color)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf<Pair<String, () -> Unit>>("⇅" to { flipped = !flipped }, "⏮" to { ply = 0 }, "◀" to { ply = max(0, ply - 1) },
+                    "▶" to { ply = min(g.moves.size, ply + 1) }, "⏭" to { ply = g.moves.size }).forEach { (label, action) ->
+                    FilledTonalButton(action, Modifier.weight(1f).height(56.dp), shape = RoundedCornerShape(10.dp), contentPadding = PaddingValues(0.dp)) { Text(label, fontSize = 22.sp) }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun ChessBoard(g: Game, tag: Tag?, best: Move?) {
+        val board = Board().apply { loadFromFen(g.fens[ply]) }
+        val last = g.moves.getOrNull(ply - 1)
+        BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f)) {
+            val cell = maxWidth / 8
+            fun col(i: Int) = if (flipped) 7 - i % 8 else i % 8
+            fun row(i: Int) = if (flipped) i / 8 else 7 - i / 8
+            for (i in 0..63) {
+                val sq = Square.squareAt(i)
+                Box(Modifier.offset(cell * col(i), cell * row(i)).size(cell).background(if ((i / 8 + i % 8) % 2 == 0) Color(0xFF6F87A8) else Color(0xFFDFE6EE))
+                    .background(if (sq == last?.from || sq == last?.to) Color(0x77FFD84D) else Color.Transparent)) {
+                    val piece = board.getPiece(sq)
+                    if (piece != Piece.NONE) {
+                        val f = piece.fenSymbol
+                        val id = resources.getIdentifier((if (f[0].isUpperCase()) "w" else "b") + f.lowercase(), "drawable", packageName)
+                        Image(painterResource(id), f, Modifier.fillMaxSize())
+                    }
+                }
+            }
+            if (best != null) Canvas(Modifier.fillMaxSize()) {
+                val s = size.width / 8
+                fun center(sq: Square) = Offset((col(sq.ordinal) + .5f) * s, (row(sq.ordinal) + .5f) * s)
+                drawLine(Color(0xCC19C37D), center(best.from), center(best.to), s / 7)
+                drawCircle(Color(0xCC19C37D), s / 5, center(best.to))
+            }
+            if (tag != null && last != null) Box(Modifier.offset(cell * col(last.to.ordinal) + cell * 0.6f, cell * row(last.to.ordinal)).size(cell * 0.4f).clip(CircleShape).background(tag.color), Alignment.Center) {
+                Text(tag.symbol, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    private fun load(name: String) {
         if (name.isEmpty()) return
-        info.text = "Lade …"
+        status = "Lade …"
         thread {
             try {
                 fun get(url: String) = JSONObject(URL(url).openConnection().apply { setRequestProperty("User-Agent", "ZugCheck") }.getInputStream().bufferedReader().readText())
                 val archives = get("https://api.chess.com/pub/player/$name/games/archives").getJSONArray("archives")
                 val all = get(archives.getString(archives.length() - 1)).getJSONArray("games")
-                val games = (all.length() - 1 downTo 0).map { all.getJSONObject(it) }.filter { it.optString("rules") == "chess" && it.has("pgn") }.take(15)
-                val labels = games.map { "${it.getJSONObject("white").getString("username")} – ${it.getJSONObject("black").getString("username")} (${it.getString("time_class")})" }
-                runOnUiThread {
-                    info.text = ""
-                    AlertDialog.Builder(this).setTitle("Partie wählen").setItems(labels.toTypedArray()) { _, i ->
-                        boardView.flipped = games[i].getJSONObject("black").getString("username").lowercase() == name
-                        review(games[i].getString("pgn"))
-                    }.show()
+                val list = (all.length() - 1 downTo 0).map { all.getJSONObject(it) }.filter { it.optString("rules") == "chess" && it.has("pgn") }.take(15).map {
+                    val w = it.getJSONObject("white").getString("username"); val b = it.getJSONObject("black").getString("username")
+                    Online("$w – $b  (${it.getString("time_class")})", it.getString("pgn"), b.lowercase())
                 }
-            } catch (e: Exception) { runOnUiThread { info.text = "Laden fehlgeschlagen: ${e.message}" } }
+                runOnUiThread { online = list; status = "" }
+            } catch (e: Exception) { runOnUiThread { status = "Laden fehlgeschlagen: ${e.message}" } }
         }
     }
 
-    private fun win(cp: Int) = 100 / (1 + exp(-0.00368208 * cp.coerceIn(-1500, 1500)))
-    private fun toSan(fen: String, move: Move) = MoveList(fen).apply { add(move) }.toSanArray()[0]
-
     private fun review(text: String) {
         if (busy) return
-        busy = true; info.text = "Analysiere …"
-        val depth = listOf(10, 14, 18)[depthChoice.selectedItemPosition]
+        busy = true; status = "Analysiere …"; online = emptyList()
+        val d = depth
         thread {
             var engine: Engine? = null
             try {
                 val body = text.lines().filterNot { it.startsWith("[") }.joinToString(" ")
-                    .replace(Regex("\\{[^}]*\\}|\\([^)]*\\)|\\$\\d+|\\d+\\.+|1-0|0-1|1/2-1/2|\\*|[!?]"), " ")
-                    .trim().replace(Regex("\\s+"), " ")
-                val list = MoveList().apply { loadFromSan(body) }.toList()
-                require(list.isNotEmpty()) { "Keine Züge gefunden" }
-                val board = Board(); val f = mutableListOf(board.fen)
-                list.forEach { board.doMove(it); f.add(board.fen) }
+                    .replace(Regex("\\{[^}]*\\}|\\([^)]*\\)|\\$\\d+|\\d+\\.+|1-0|0-1|1/2-1/2|\\*|[!?]"), " ").trim().replace(Regex("\\s+"), " ")
+                val moves = MoveList().apply { loadFromSan(body) }.toList()
+                require(moves.isNotEmpty()) { "Keine Züge gefunden" }
+                val board = Board(); val fens = mutableListOf(board.fen)
+                moves.forEach { board.doMove(it); fens.add(board.fen) }
                 engine = Engine(applicationInfo.nativeLibraryDir + "/libstockfish.so")
-                val e = f.mapIndexed { i, fen ->
-                    runOnUiThread { info.text = "Analysiere ${i + 1}/${f.size} …" }
+                val evals = fens.mapIndexed { i, fen ->
+                    runOnUiThread { status = "Analysiere ${i + 1}/${fens.size} …" }
                     val b = Board().apply { loadFromFen(fen) }
                     val sign = if (b.sideToMove == Side.WHITE) 1 else -1
-                    when {
-                        b.isMated -> Eval(-10000 * sign)
-                        b.isStaleMate -> Eval(0)
-                        else -> engine.analyse(fen, depth, sign)
-                    }
+                    when { b.isMated -> Eval(-10000 * sign); b.isStaleMate -> Eval(0); else -> engine.analyse(fen, d, sign) }
                 }
-                val accuracy = listOf(mutableListOf<Double>(), mutableListOf())
-                val t = list.mapIndexed { i, move ->
-                    val sign = if (i % 2 == 0) 1 else -1
-                    val loss = max(0.0, (win(e[i].cp) - win(e[i + 1].cp)) * sign)
-                    val best = move.toString() == e[i].best
-                    accuracy[i % 2].add(if (best) 100.0 else (103.17 * exp(-0.04354 * loss) - 3.17).coerceIn(0.0, 100.0))
+                val acc = listOf(mutableListOf<Double>(), mutableListOf())
+                val tags = moves.mapIndexed { i, m ->
+                    val loss = max(0.0, (win(evals[i].cp) - win(evals[i + 1].cp)) * if (i % 2 == 0) 1 else -1)
+                    val best = m.toString() == evals[i].best
+                    acc[i % 2].add(if (best) 100.0 else (103.17 * exp(-0.04354 * loss) - 3.17).coerceIn(0.0, 100.0))
                     when { best -> Tag.BEST; loss < 2 -> Tag.GREAT; loss < 5 -> Tag.GOOD; loss < 10 -> Tag.INACC; loss < 20 -> Tag.MIST; else -> Tag.BLUNDER }
                 }
-                val s = list.indices.map { toSan(f[it], list[it]) }
-                fun avg(l: List<Double>) = if (l.isEmpty()) "–" else "%.1f %%".format(l.average())
-                runOnUiThread {
-                    moves = list; sans = s; fens = f; evals = e; tags = t
-                    summary = "Genauigkeit: Weiß ${avg(accuracy[0])}, Schwarz ${avg(accuracy[1])}"
-                    go(0)
-                }
-            } catch (e: Exception) { runOnUiThread { info.text = "Fehler: ${e.message}" } }
+                val sans = moves.indices.map { san(fens[it], moves[it]) }
+                fun avg(l: List<Double>) = if (l.isEmpty()) "–" else "${l.average().roundToInt()} Prozent"
+                val result = Game(moves, sans, fens, evals, tags, "Genauigkeit: Weiß ${avg(acc[0])}, Schwarz ${avg(acc[1])}.")
+                runOnUiThread { ply = 0; game = result; status = "" }
+            } catch (e: Exception) { runOnUiThread { status = "Fehler: ${e.message}" } }
             finally { engine?.close(); runOnUiThread { busy = false } }
         }
-    }
-
-    private fun go(target: Int) {
-        ply = target.coerceIn(0, moves.size)
-        val tag = if (ply > 0) tags[ply - 1] else null
-        val best = if (ply > 0 && tag != Tag.BEST) evals[ply - 1].best?.let { Move(it, if (ply % 2 == 1) Side.WHITE else Side.BLACK) } else null
-        boardView.board = Board().apply { loadFromFen(fens[ply]) }
-        boardView.last = moves.getOrNull(ply - 1); boardView.best = best; boardView.tag = tag
-        boardView.share = if (evals.isEmpty()) 0.5f else (win(evals[ply].cp) / 100).toFloat()
-        boardView.invalidate()
-        info.text = if (tag == null) summary.ifEmpty { "Lade eine Partie, dann geht’s los." } else {
-            val e = evals[ply]
-            val score = e.mate?.let { "Matt in ${abs(it)}" } ?: if (abs(e.cp) >= 10000) "Matt" else "%.2f".format(e.cp / 100.0)
-            "${sans[ply - 1]}: ${tag.text} ($score)." + (best?.let { " Stärker war ${toSan(fens[ply - 1], it)}." } ?: "") +
-                (e.best?.takeIf { tag == Tag.BLUNDER && it != "(none)" }?.let { " Jetzt droht ${toSan(fens[ply], Move(it, if (ply % 2 == 0) Side.WHITE else Side.BLACK))}." } ?: "")
-        }
-        val text = SpannableStringBuilder()
-        sans.forEachIndexed { i, san ->
-            if (i % 2 == 0) text.append("${i / 2 + 1}. ")
-            val start = text.length
-            text.append("$san ${tags[i].symbol}")
-            text.setSpan(object : ClickableSpan() {
-                override fun onClick(widget: View) { if (!busy) go(i + 1) }
-                override fun updateDrawState(ds: TextPaint) { ds.color = tags[i].color }
-            }, start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            if (i + 1 == ply) text.setSpan(BackgroundColorSpan(0x55888888), start, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            text.append("   ")
-        }
-        moveText.text = text
     }
 }

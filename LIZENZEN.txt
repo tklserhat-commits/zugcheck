@@ -1,0 +1,2 @@
+Figuren: "cburnett" von Colin M.L. Burnett (GPLv2+), aus lichess-org/lila.
+Engine: Stockfish (GPLv3).
