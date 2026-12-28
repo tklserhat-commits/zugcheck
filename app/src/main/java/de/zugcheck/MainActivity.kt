@@ -147,6 +147,10 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Review(g: Game) {
+        var learning by remember(g) { mutableStateOf(false) }
+        // Eigene Fehler und Patzer, für die Stockfish einen besseren Zug kennt
+        val mistakes = remember(g) { g.moves.indices.filter { g.tags[it] >= Tag.MIST && (g.me == null || side(it) == g.me) && g.evals[it].best.let { b -> b != null && b != "(none)" } } }
+        if (learning) { Learn(g, mistakes) { learning = false; ply = 0 }; return }
         BackHandler { voice.stop(); game = null; status = "" }
         val tag = g.tags.getOrNull(ply - 1)
         val best = if (tag != null && tag != Tag.BEST) g.evals[ply - 1].best?.let { Move(it, side(ply - 1)) } else null
@@ -196,6 +200,9 @@ class MainActivity : ComponentActivity() {
             ChessBoard(g, tag, best)
             Text(e.mate?.let { "Matt in ${abs(it)}" } ?: "Bewertung %+.2f".format(e.cp / 100.0), Modifier.padding(horizontal = 12.dp))
             OutlinedButton({ askAi = true }, Modifier.fillMaxWidth().padding(horizontal = 12.dp)) { Text("KI-Coach fragen") }
+            OutlinedButton({ learning = true }, Modifier.fillMaxWidth().padding(horizontal = 12.dp), enabled = mistakes.isNotEmpty()) {
+                Text(if (mistakes.isEmpty()) "Keine Fehler zum Üben" else "Aus Fehlern lernen (${mistakes.size})")
+            }
             if (askAi) ModalBottomSheet({ askAi = false }) { AiSheet(prompt(g)) }
             LazyRow(state = strip, contentPadding = PaddingValues(horizontal = 12.dp)) {
                 itemsIndexed(g.sans) { i, s ->
@@ -246,7 +253,48 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun ChessBoard(g: Game, tag: Tag?, best: Move?) {
+    private fun Learn(g: Game, mistakes: List<Int>, exit: () -> Unit) {
+        BackHandler { voice.stop(); exit() }
+        var n by remember { mutableStateOf(0) }
+        var selected by remember(n) { mutableStateOf<Square?>(null) }
+        var solved by remember(n) { mutableStateOf(false) }
+        var feedback by remember(n) { mutableStateOf("") }
+        val i = mistakes[n]
+        val best = Move(g.evals[i].best!!, side(i))
+        LaunchedEffect(n) { ply = i; if (g.me == null) flipped = side(i) == Side.BLACK }
+        val color = if (side(i) == Side.WHITE) "Weiß" else "Schwarz"
+        val text = feedback.ifEmpty { "Fehler ${n + 1} von ${mistakes.size}. Du hast hier ${plain(g.fens[i], g.moves[i])} gespielt. Finde einen besseren Zug für $color!" }
+        LaunchedEffect(text) { if (!muted) voice.speak(text) }
+
+        fun tap(sq: Square) {
+            if (solved) return
+            val board = Board().apply { loadFromFen(g.fens[i]) }
+            val piece = board.getPiece(sq)
+            val from = selected
+            if (piece != Piece.NONE && piece.pieceSide == side(i)) { selected = sq; return }
+            if (from == null) return
+            val move = board.legalMoves().firstOrNull { it.from == from && it.to == sq } ?: return
+            selected = null
+            val mates = board.legalMoves().filter { it.from == from && it.to == sq }.any { m -> Board().apply { loadFromFen(g.fens[i]); doMove(m) }.isMated }
+            if ((move.from == best.from && move.to == best.to) || mates) { solved = true; feedback = "Richtig! ${plain(g.fens[i], best)} ist der beste Zug." }
+            else feedback = "${plain(g.fens[i], move)} ist es noch nicht. Versuch es nochmal."
+        }
+
+        Column(Modifier.fillMaxSize().safeDrawingPadding(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(text, Modifier.padding(12.dp).heightIn(min = 80.dp), color = MaterialTheme.colorScheme.onBackground)
+                if (ply == i) ChessBoard(g, null, if (solved) best else null, selected, ::tap)
+            }
+            Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(exit, Modifier.weight(1f)) { Text("Zurück") }
+                OutlinedButton({ solved = true; selected = null; feedback = "Die Lösung: ${plain(g.fens[i], best)}." }, Modifier.weight(1f), enabled = !solved) { Text("Lösung") }
+                Button({ if (n < mistakes.lastIndex) n++ else exit() }, Modifier.weight(1f)) { Text(if (n < mistakes.lastIndex) "Weiter" else "Fertig") }
+            }
+        }
+    }
+
+    @Composable
+    private fun ChessBoard(g: Game, tag: Tag?, best: Move?, selected: Square? = null, onTap: ((Square) -> Unit)? = null) {
         val board = Board().apply { loadFromFen(g.fens[ply]) }
         val last = g.moves.getOrNull(ply - 1)
         BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(1f)) {
@@ -256,7 +304,8 @@ class MainActivity : ComponentActivity() {
             for (i in 0..63) {
                 val sq = Square.squareAt(i)
                 Box(Modifier.offset(cell * col(i), cell * row(i)).size(cell).background(if ((i / 8 + i % 8) % 2 == 0) Color(0xFF6F87A8) else Color(0xFFDFE6EE))
-                    .background(if (sq == last?.from || sq == last?.to) Color(0x77FFD84D) else Color.Transparent)) {
+                    .background(if (onTap == null && (sq == last?.from || sq == last?.to)) Color(0x77FFD84D) else if (sq == selected) Color(0x9919C37D) else Color.Transparent)
+                    .clickable(enabled = onTap != null) { onTap?.invoke(sq) }) {
                     val piece = board.getPiece(sq)
                     if (piece != Piece.NONE) {
                         val f = piece.fenSymbol
