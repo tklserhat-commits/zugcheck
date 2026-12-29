@@ -30,6 +30,7 @@ import com.github.bhlangonijr.chesslib.move.Move
 import com.github.bhlangonijr.chesslib.move.MoveList
 import org.json.JSONObject
 import java.net.URL
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -100,6 +101,8 @@ class MainActivity : ComponentActivity() {
     private var flipped by mutableStateOf(false)
     private var status by mutableStateOf("")
     private var busy by mutableStateOf(false)
+    private var stopRequest = AtomicBoolean(false)
+    @Volatile private var running: Engine? = null
     private var muted by mutableStateOf(false)
     private var rateOpponent by mutableStateOf(true)
     private var figure by mutableStateOf(Figure.NICO)
@@ -131,7 +134,9 @@ class MainActivity : ComponentActivity() {
         val key = if (lichess) "lichessUser" else "user"
         var user by remember(lichess) { mutableStateOf(prefs.getString(key, "") ?: "") }
         var pgn by remember { mutableStateOf("") }
-        LazyColumn(Modifier.safeDrawingPadding().padding(horizontal = 16.dp), contentPadding = PaddingValues(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        BackHandler(enabled = busy) { cancelAnalysis() }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp)) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { Header() }
             item { SectionTitle("Dein Coach") }
             item { Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -156,13 +161,19 @@ class MainActivity : ComponentActivity() {
             } }
             item { Button({ if (lichess) loadLichess(user.trim()) else load(user.trim().lowercase()) }, Modifier.fillMaxWidth().height(58.dp), enabled = !busy, shape = RoundedCornerShape(16.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF19A974), contentColor = Color.White)) { Text("Letzte Partien laden", fontSize = 18.sp, fontWeight = FontWeight.Bold) } }
-            if (status.isNotEmpty()) item { Text(status) }
+            if (status.isNotEmpty() && !busy) item { Text(status) }
             item { SectionTitle("Partien") }
             item { Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(panel).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(pgn, { pgn = it }, Modifier.fillMaxWidth(), label = { Text("Eigene Partie: PGN einfügen") }, maxLines = 4)
                 OutlinedButton({ review(pgn) }, Modifier.fillMaxWidth(), enabled = !busy && pgn.isNotBlank()) { Text("PGN analysieren") }
             } }
             items(online) { o -> GameCard(o, user) { if (!busy) review(o.pgn) } }
+        }
+        // Während der Analyse bleibt der Abbrechen-Knopf immer unten sichtbar
+        if (busy) {
+            Text(status, Modifier.padding(vertical = 8.dp))
+            Button({ cancelAnalysis() }, Modifier.fillMaxWidth().padding(bottom = 12.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD6333F), contentColor = Color.White)) { Text("Analyse beenden") }
+        }
         }
     }
 
@@ -205,7 +216,11 @@ class MainActivity : ComponentActivity() {
             val reply = g.evals[ply].best
             if (tag == Tag.BLUNDER && reply != null && reply != "(none)") append(if (opponent) " Du kannst jetzt spielen: ${plain(g.fens[ply], Move(reply, side(ply)))}." else " Jetzt droht: ${plain(g.fens[ply], Move(reply, side(ply)))}.")
         }
-        val full = if (tag == null || skip) text else "$text ${notes.getOrNull(ply - 1)?.text.orEmpty()}"
+        val why = if (tag == null || skip || opponent || tag < Tag.INACC) "" else {
+            val reply = g.evals[ply].best?.takeIf { it != "(none)" }?.let { Move(it, side(ply)) }
+            Why.explain(g, ply - 1, best, reply, tag == Tag.BLUNDER)
+        }
+        val full = if (tag == null || skip) text else "$text ${notes.getOrNull(ply - 1)?.text.orEmpty()} $why"
         LaunchedEffect(ply, muted, notes.isEmpty()) { if (muted) voice.stop() else voice.speak(full) }
         val strip = rememberLazyListState()
         LaunchedEffect(ply) { strip.animateScrollToItem(max(0, ply - 3)) }
@@ -398,8 +413,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun cancelAnalysis() {
+        stopRequest.set(true)
+        status = "Analyse wird beendet …"
+        running?.close() // unterbricht auch den laufenden Zug
+    }
+
     private fun review(text: String) {
         if (busy) return
+        val stop = AtomicBoolean(false)
+        stopRequest = stop
+        val previous = online
         busy = true; status = "Analysiere …"; online = emptyList()
         val d = depth
         val me = listOf("user", "lichessUser").firstNotNullOfOrNull { mySide(text, getPreferences(MODE_PRIVATE).getString(it, "") ?: "") }
@@ -413,8 +437,10 @@ class MainActivity : ComponentActivity() {
                 val board = Board(); val fens = mutableListOf(board.fen)
                 moves.forEach { board.doMove(it); fens.add(board.fen) }
                 engine = Engine(applicationInfo.nativeLibraryDir + "/libstockfish.so")
+                running = engine
                 val evals = fens.mapIndexed { i, fen ->
-                    runOnUiThread { status = "Analysiere ${i + 1}/${fens.size} …" }
+                    check(!stop.get())
+                    runOnUiThread { if (!stop.get()) status = "Analysiere ${i + 1}/${fens.size} …" }
                     val b = Board().apply { loadFromFen(fen) }
                     val sign = if (b.sideToMove == Side.WHITE) 1 else -1
                     when { b.isMated -> Eval(-10000 * sign); b.isStaleMate -> Eval(0); else -> engine.analyse(fen, d, sign) }
@@ -429,9 +455,9 @@ class MainActivity : ComponentActivity() {
                 val sans = moves.indices.map { san(fens[it], moves[it]) }
                 fun avg(l: List<Double>) = if (l.isEmpty()) "–" else "${l.average().roundToInt()} Prozent"
                 val result = Game(moves, sans, fens, evals, tags, if (rateOpponent || me == null) "Genauigkeit: Weiß ${avg(acc[0])}, Schwarz ${avg(acc[1])}." else "Deine Genauigkeit: ${avg(acc[if (me == Side.WHITE) 0 else 1])}.", me)
-                runOnUiThread { flipped = me == Side.BLACK; ply = 0; game = result; status = "" }
-            } catch (e: Exception) { runOnUiThread { status = "Fehler: ${e.message}" } }
-            finally { engine?.close(); runOnUiThread { busy = false } }
+                runOnUiThread { if (stop.get()) { status = "Analyse beendet."; online = previous } else { flipped = me == Side.BLACK; ply = 0; game = result; status = "" } }
+            } catch (e: Exception) { runOnUiThread { if (stop.get()) { status = "Analyse beendet."; online = previous } else status = "Fehler: ${e.message}" } }
+            finally { running = null; engine?.close(); runOnUiThread { busy = false } }
         }
     }
 }
